@@ -16,8 +16,7 @@
       default: 'vX.X.X'
       private: no
     - name: beta_release
-      prompt: 'Is this a beta release ? (yes / no)'
-      default: 'no'
+      prompt: 'Is this a beta release ? (y/N)'
       private: no
     - name: npm_otp
       prompt: 'Enter one-time password from your authenticator app'
