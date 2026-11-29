@@ -3,7 +3,7 @@
 # Publish
 # Without --tag, npm applies "latest", and refuses to for a prerelease.
 - name: 'NPM: publish to NPM'
-  shell: npm publish {{ '--tag beta' if beta_release | bool else '' }} --otp {{npm_otp}}
+  shell: npm publish {{ '--tag beta' if (beta_release | string | lower) in ['y', 'yes', 'true'] else '' }} --otp {{npm_otp}}
   args:
     chdir: '{{github_folder}}/{{github_repository}}'
 
