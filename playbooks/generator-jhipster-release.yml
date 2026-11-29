@@ -7,16 +7,13 @@
       prompt: 'In which folder is the project ?'
       default: '~/projects/jhipster/'
       private: no
-    - name: branch
-      prompt: 'Which branch do you release from ? (main, or a maintenance branch like v9.x_maintenance)'
-      default: 'main'
-      private: no
     - name: release_version
       prompt: 'What is the version of the release ?'
       default: 'vX.X.X'
       private: no
-    - name: beta_release
-      prompt: 'Is this a beta release ? (y/N)'
+    - name: npm_tag
+      prompt: 'Which npm dist-tag do you publish to ? (leave empty for latest)'
+      default: ''
       private: no
     - name: npm_otp
       prompt: 'Enter one-time password from your authenticator app'
