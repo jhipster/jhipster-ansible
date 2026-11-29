@@ -1,8 +1,10 @@
 ---
 
 # Publish
+# Without --tag, npm applies "latest", and refuses to for a prerelease or for
+# a version lower than the highest one published.
 - name: 'NPM: publish to NPM'
-  shell: npm publish --otp {{npm_otp}}
+  shell: npm publish {{ ('--tag ' ~ npm_tag) if npm_tag else '' }} --otp {{npm_otp}}
   args:
     chdir: '{{github_folder}}/{{github_repository}}'
 

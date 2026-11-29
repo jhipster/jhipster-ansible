@@ -94,6 +94,13 @@ ansible-playbook -v playbooks/generator-jhipster-prepare.yml -e "release_type=9.
 ansible-playbook -v playbooks/generator-jhipster-release.yml -e "release_version=v9.5.0 branch=v9.x_maintenance"
 ```
 
+The release playbook also asks which npm dist-tag to publish to. Leave it empty to publish as `latest`. npm requires a tag for a prerelease, and for a version lower than the highest one already published (a maintenance release after the next major is out). To release a beta:
+
+```
+ansible-playbook -v playbooks/generator-jhipster-prepare.yml -e "release_type=10.0.0-beta.1"
+ansible-playbook -v playbooks/generator-jhipster-release.yml -e "release_version=v10.0.0-beta.1 npm_tag=beta"
+```
+
 ### documentation-archive
 
 To prepare locally the release:
