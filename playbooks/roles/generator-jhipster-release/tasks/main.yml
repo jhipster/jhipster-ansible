@@ -14,6 +14,12 @@
     fail_msg: '{{release_version}} is not a prerelease, so publish it without the beta dist-tag.'
     quiet: true
 
+- name: 'NPM: check a prerelease has a dist-tag'
+  assert:
+    that: "'-' not in release_version or npm_tag | length > 0"
+    fail_msg: '{{release_version}} is a prerelease, so give it a dist-tag such as beta, or npm 10 publishes it as latest.'
+    quiet: true
+
 # Publish
 # Without --tag, npm applies "latest", and npm 11 refuses to for a prerelease or for a version lower than the highest one published.
 - name: 'NPM: publish to NPM'
