@@ -1,8 +1,9 @@
 ---
 
 # Update with upstream
-- name: Fetch upstream and rebase
-  shell: git checkout main && git fetch upstream && git rebase upstream/main
+# A maintenance branch may not exist locally yet: create it from upstream's.
+- name: Fetch upstream and rebase {{branch}}
+  shell: git fetch upstream && (git checkout {{branch | quote}} || git checkout -b {{branch | quote}} --track upstream/{{branch | quote}}) && git rebase upstream/{{branch | quote}}
   args:
     chdir: '{{github_folder}}/{{github_repository}}'
   ignore_errors: no
