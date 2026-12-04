@@ -6,39 +6,18 @@
     chdir: '{{github_folder}}/{{github_repository}}'
 
 # Deployment to Maven Central
-
-- name: Save current settings.xml if exists
-  shell: mv settings.xml save.settings.xml
-  args:
-    chdir: '~/.m2/'
-  ignore_errors: yes
-
-- name: Put the correct settings.xml
-  shell: cp jhipster.settings.xml settings.xml
-  args:
-    chdir: '~/.m2/'
+# Pass the release settings with -s instead of swapping ~/.m2/settings.xml, so a failed deploy
+# leaves your own settings.xml alone and the playbook can be rerun.
 
 - name: Build locally with GPG key
-  shell: ./mvnw clean install
+  shell: ./mvnw -s ~/.m2/jhipster.settings.xml clean install
   args:
     chdir: '{{github_folder}}/{{github_repository}}'
 
 - name: Deploy to Maven Central
-  shell: ./mvnw deploy
+  shell: ./mvnw -s ~/.m2/jhipster.settings.xml deploy
   args:
     chdir: '{{github_folder}}/{{github_repository}}'
-
-- name: Remove current settings.xml
-  shell: rm settings.xml
-  args:
-    chdir: '~/.m2/'
-  ignore_errors: yes
-
-- name: Put back the previous settings.xml
-  shell: mv save.settings.xml settings.xml
-  args:
-    chdir: '~/.m2/'
-  ignore_errors: yes
 
 - name: Push
   shell: git push upstream {{release_version}}
