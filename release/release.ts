@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+// One command for a JHipster release. Run it when the vote starts, and again on release day.
+// See README.md for what each run does.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+
+import { type Ctx, createContext, runSteps } from './lib/context.ts';
+import { Stopped } from './lib/gate.ts';
+import { log } from './lib/log.ts';
+import { detectOs, unsupported } from './lib/platform.ts';
+import { setDryRun } from './lib/sh.ts';
+import { parseVersion } from './lib/version.ts';
+import { announceSteps } from './steps/announce.ts';
+import { milestoneSteps } from './steps/milestone.ts';
+import { backgroundTasks, releasePreflight, releaseSteps } from './steps/release.ts';
+import { probes, verify } from './steps/verify.ts';
+import { bomOnCentral, bomVersion, preflight, voteOver, voteSteps } from './steps/vote.ts';
+
+const usage = `Usage: npm run release -- <version> [status | milestone | verify] [options]
+
+  <version>              the version to release, like 10.0.0-beta.1 or 9.5.1
+  status                 show what's done and what's next
+  milestone              assign the release's issues and PRs to its milestone (runs on its own when the vote ends)
+  verify                 check npm, the site, the archive and the samples (the release run does this at the end)
+
+  --branch <name>        the branch to release from (default: main)
+  --github-folder <dir>  where your jhipster clones are (default: ~/dev)
+  --publish <how>        actions (default: GitHub Actions trusted publishing) or local (npm publish with your OTP)
+  --dist-tag <tag>       the npm dist-tag, when it can't be worked out from the version
+  --force-vote           release before the vote deadline
+  --dry-run              show every command and API call without changing anything`;
+
+const notHere = unsupported(detectOs());
+if (notHere) {
+  console.error(notHere);
+  process.exit(1);
+}
+
+const [major] = process.versions.node.split('.').map(Number);
+if (major < 24) {
+  console.error(`The release tool needs a Node.js LTS release (24 or 26), and this is ${process.version}. Switch with: nvm install --lts`);
+  process.exit(1);
+}
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    branch: { type: 'string', default: 'main' },
+    'github-folder': { type: 'string', default: '~/dev' },
+    publish: { type: 'string', default: 'actions' },
+    'dist-tag': { type: 'string' },
+    'force-vote': { type: 'boolean', default: false },
+    'dry-run': { type: 'boolean', default: false },
+    help: { type: 'boolean', short: 'h', default: false },
+  },
+});
+
+const [version, command, taskId] = positionals;
+if (values.help || !version) {
+  console.log(usage);
+  process.exit(values.help ? 0 : 1);
+}
+parseVersion(version);
+if (values.publish !== 'actions' && values.publish !== 'local') {
+  console.error('--publish must be actions or local.');
+  process.exit(1);
+}
+if (values['dry-run']) {
+  setDryRun(true);
+  // A dry run writes its drafts to a temporary folder, not your Desktop.
+  process.env.JHIPSTER_RELEASE_DIR ??= mkdtempSync(join(tmpdir(), `jhipster-release-${version}-`));
+}
+
+const status = async (ctx: Ctx): Promise<void> => {
+  const line = (id: string, title: string): string => `  ${ctx.state.done[id] ? '✔' : '·'} ${title}`;
+  console.log(`JHipster ${ctx.version} from ${ctx.branch} (previous: ${ctx.previousTag}, ${ctx.previousDate})`);
+  if (ctx.state.vote) {
+    console.log(`Vote: ${ctx.state.vote.url}, ${voteOver(ctx) ? 'ended' : 'ends'} ${new Date(ctx.state.vote.deadline).toLocaleString()}`);
+  }
+  const bom = bomVersion(ctx);
+  console.log(`jhipster-bom ${bom.version}: ${(await bomOnCentral(bom.version)) ? 'on Maven Central' : 'not on Maven Central yet'}`);
+  console.log('\nWhen the vote starts:');
+  for (const step of voteSteps) console.log(line(step.id, step.title));
+  console.log('\nWhen the vote ends:');
+  for (const step of milestoneSteps) console.log(line(step.id, step.title));
+  console.log('\nRelease day:');
+  for (const step of [...releaseSteps, ...announceSteps]) console.log(line(step.id, step.title));
+  console.log('\nIn the background on release day:');
+  for (const task of Object.values(backgroundTasks)) console.log(line(task.id, task.title));
+  console.log(`\nDrafts and the run log: ${ctx.dir}`);
+};
+
+const main = async (): Promise<void> => {
+  const ctx = createContext(version, {
+    branch: values.branch,
+    githubFolder: values['github-folder'],
+    publish: values.publish as 'actions' | 'local',
+    distTag: values['dist-tag'],
+  });
+  switch (command) {
+    case 'status':
+      return status(ctx);
+    case 'milestone':
+      return runSteps(ctx, milestoneSteps);
+    case 'verify':
+      return verify(ctx, probes(ctx));
+    case 'task': {
+      // A background task started by the release run; the parent records it as done.
+      const task = backgroundTasks[taskId];
+      if (!task) throw new Error(`There's no task called ${taskId}.`);
+      await task.run(ctx);
+      return;
+    }
+    case undefined:
+      break;
+    default:
+      throw new Error(`Unknown command ${command}.\n\n${usage}`);
+  }
+  const bom = bomVersion(ctx);
+  await preflight(ctx, { central: bom.needsRelease && !(await bomOnCentral(bom.version)) });
+  await runSteps(ctx, voteSteps);
+  if (!voteOver(ctx) && !values['force-vote']) {
+    console.log(`\nThe vote ends ${ctx.state.vote ? new Date(ctx.state.vote.deadline).toLocaleString() : 'after the VOTE email'}. Run the same command after that to release.`);
+    return;
+  }
+  if (!ctx.state.done['milestone']) await runSteps(ctx, milestoneSteps);
+  await releasePreflight(ctx, values['force-vote']);
+  await runSteps(ctx, releaseSteps);
+  await runSteps(ctx, announceSteps);
+  log(ctx.version, 'done', 'Release day finished.');
+  console.log(`\n${ctx.version} is released and live. The log is in ${join(ctx.dir, 'log.md')}.`);
+};
+
+main().catch(error => {
+  if (error instanceof Stopped) {
+    console.log(`\n${error.message}`);
+    process.exit(0);
+  }
+  console.error(`\n${(error as Error).message}`);
+  process.exit(1);
+});
