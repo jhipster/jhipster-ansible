@@ -41,6 +41,50 @@ ansible-playbook -v playbooks/clone-jhipster-projects.yml
 ```
 
 
+## Release JHipster with one command
+
+`release/release.ts` runs a whole generator-jhipster release, using the playbooks below. It needs a Node.js LTS release (24 or 26), Ansible, the GitHub CLI, and your clones in one folder (`~/dev` by default). You run the same command twice: when the vote starts, and after it ends.
+
+It runs on macOS and Linux. On Windows, run it in WSL with the repositories cloned inside WSL (like `~/dev`), not on the Windows drive: files under `/mnt/c` lose their executable bit, and a release published from there has a `jhipster` command that doesn't run. The tool stops if you try. Ansible doesn't run on Windows itself.
+
+- Links and files open with `open` on macOS, `xdg-open` on Linux, and `wslview` or Explorer in WSL.
+- Text is copied with `pbcopy`, `wl-copy`, `xclip` or `xsel`, or PowerShell in WSL. Without one, the tool tells you which file to copy from.
+- The milestone job is scheduled with launchd on macOS and a systemd user timer on Linux. Without systemd (some WSL setups), run `npm run release -- <version> milestone` after the vote ends; otherwise release day does it.
+
+```
+npm run release -- 10.0.0-beta.1                   # from main
+npm run release -- 9.5.1 --branch v9.x_maintenance # from a maintenance branch
+npm run release -- 10.0.0-beta.1 status            # what's done and what's next
+npm run release -- 10.0.0-beta.1 --dry-run         # show every command without changing anything
+```
+
+**When the vote starts**, it:
+- checks your tools, your GitHub login, SSH key, Sonatype Central token, GPG key and npm setup, so an expired one turns up three days early
+- checks that your local branch has no commits that aren't on GitHub, since those would be released without review
+- drafts the VOTE email and opens the jhipster-dev group, with the body on your clipboard; you send it and paste the thread link
+- drafts the release notes, the jhipster.tech post and the announcements for you to review
+- puts the notes in the GitHub draft release and opens the jhipster.github.io PR
+- releases jhipster-bom if it needs a new version
+- opens the "Prepare for X release" PR
+
+**When the vote ends**, a background job assigns the release's issues and pull requests to its milestone. That can take 20 minutes for a large release.
+
+**On release day**, it:
+- tags the release and publishes it to npm
+- builds the jhipster.tech post, the documentation archive and the sample apps in the background
+- publishes the GitHub release, then closes the release issue and the milestone
+- opens X, Bluesky and LinkedIn with the posts filled in, for you to post
+- drafts the reply to the VOTE thread for you to send, and opens Open Collective for your invoice
+- waits until npm, the GitHub release, the site, the archive, the samples and CI are all live, checking every minute for up to 2 hours
+
+Your part is meant to take about 10 minutes, plus the wait for npm's validation and the Pages deploys at the end.
+
+The tool stops before every change for your approval. It saves its progress in `~/.jhipster-release/<version>.json`, so after a failure, a Ctrl+C or a restart, you run the same command to continue. Background builds that hadn't finished start again, and the final checks pick up where they were. Drafts and a timed log of each run go in `~/Desktop/jhipster-release-<version>`, or `~/jhipster-release-<version>` when there's no Desktop folder.
+
+Publishing to npm uses GitHub Actions trusted publishing (`.github/workflows/publish.yml` in generator-jhipster). Until that's set up, add `--publish local` to publish from your machine with a one-time password.
+
+Run `npm ci` once, then `npm test` for the tests, `npm run typecheck` for TypeScript errors and `npm run lint` for ESLint. CI runs all three.
+
 ## Roles for Releases
 
 ### jhipster-bom

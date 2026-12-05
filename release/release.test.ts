@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+
+process.env.JHIPSTER_RELEASE_STATE_DIR = mkdtempSync(join(tmpdir(), 'release-state-'));
+process.env.JHIPSTER_RELEASE_DIR = mkdtempSync(join(tmpdir(), 'release-dir-'));
+
+const { compareVersions, distTagFor, isPrerelease, nextVersion, parseVersion } = await import('./lib/version.ts');
+const { fill, linkProblem, placeholdersLeft, sections, splitFiles, xLength, graphemes, composeUrls } = await import('./lib/text.ts');
+const { readBomBuild, readDependenciesVersion, setBomBuild, setDependenciesVersion } = await import('./lib/constants.ts');
+const { checkCentral, checkGpgOutput, checkNpmAccess, readServer } = await import('./lib/credentials.ts');
+const { dispatchedRun, searchRange, releaseItems } = await import('./lib/gh.ts');
+const { loadState, saveState, recordLinks, postedLinks, stateDir, writeAtomically } = await import('./lib/state.ts');
+const { verify } = await import('./steps/verify.ts');
+const { lengthProblems } = await import('./steps/announce.ts');
+const { clipboardCommand, detectOs, findOnPath, openCommand, unsupported } = await import('./lib/platform.ts');
+const { checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } = await import('./lib/workspace.ts');
+const { milestoneCommand, onCalendar, plist, systemdRunArgs } = await import('./lib/schedule.ts');
+const { optionArgs } = await import('./steps/release.ts');
+
+describe('versions', () => {
+  it('parses final and prerelease versions', () => {
+    assert.deepEqual(parseVersion('10.0.0-beta.1'), { major: 10, minor: 0, patch: 0, pre: { id: 'beta', num: 1 } });
+    assert.equal(isPrerelease('9.5.1'), false);
+    assert.throws(() => parseVersion('10.0'), /isn't a version/);
+  });
+  it('orders prereleases before the final release', () => {
+    assert.ok(compareVersions('10.0.0-beta.1', '10.0.0') < 0);
+    assert.ok(compareVersions('10.0.0-beta.2', '10.0.0-beta.10') < 0);
+    assert.ok(compareVersions('10.0.0-rc.1', '10.0.0-beta.9') > 0);
+    assert.ok(compareVersions('9.5.1', '9.5.0') > 0);
+  });
+  it('never publishes a prerelease or an older version as latest', () => {
+    assert.equal(distTagFor('10.0.0-beta.1', '9.5.0'), 'beta');
+    assert.equal(distTagFor('10.0.0', '9.5.0'), 'latest');
+    assert.equal(distTagFor('9.5.1', '9.5.0'), 'latest');
+    assert.equal(distTagFor('9.5.1', '9.5.1'), 'latest');
+    assert.equal(distTagFor('9.5.2', '10.0.0'), undefined);
+  });
+  it('names the next milestone', () => {
+    assert.equal(nextVersion('10.0.0-beta.0'), '10.0.0-beta.1');
+    assert.equal(nextVersion('9.5.0'), '9.5.1');
+  });
+});
+
+describe('text', () => {
+  it('fills known placeholders and keeps the rest for later', () => {
+    const text = fill('{{COUNT}} items on {{DATE}}', { COUNT: '1,556' });
+    assert.equal(text, '1,556 items on {{DATE}}');
+    assert.deepEqual(placeholdersLeft(text), ['DATE']);
+  });
+  it('splits Claude output into files', () => {
+    const files = splitFiles('<!-- FILE: a.md -->\n# A\n<!-- FILE: b.mdx -->\nB\n');
+    assert.deepEqual(files, { 'a.md': '# A\n', 'b.mdx': 'B\n' });
+  });
+  it('reads the announcement sections without their Published lines', () => {
+    const posts = sections('# T\n\n## LinkedIn\n\nHello\n\nPublished: https://lnkd.in/p/x\n\n## X (@jhipster)\n\nHi\n\n## Bluesky\n\nYo\n');
+    assert.deepEqual(posts, { linkedin: 'Hello', x: 'Hi', bluesky: 'Yo' });
+  });
+  it('counts like X and Bluesky do', () => {
+    assert.equal(xLength('see https://www.jhipster.tech/2026/12/04/jhipster-release-10.0.0-beta.0.html'), 4 + 23);
+    assert.equal(xLength('🤓'), 2);
+    assert.equal(graphemes('🅰️ ok'), 4);
+    assert.deepEqual(lengthProblems({ x: 'a'.repeat(281), bluesky: 'b'.repeat(300) }), ['The X post is 281 characters; X allows 280.']);
+  });
+  it('builds compose links with the post text', () => {
+    const urls = composeUrls({ x: 'JHipster 10 & more #java', bluesky: 'a b', linkedin: 'line 1\nline 2' });
+    assert.equal(urls.x, 'https://x.com/intent/post?text=JHipster%2010%20%26%20more%20%23java');
+    assert.equal(urls.bluesky, 'https://bsky.app/intent/compose?text=a%20b');
+    assert.equal(urls.linkedin, 'https://www.linkedin.com/feed/?shareActive=true&text=line%201%0Aline%202');
+  });
+  it('rejects a link from an earlier release', () => {
+    const posted = { 'https://lnkd.in/p/d-ir_D5y': '9.5.0' };
+    assert.match(linkProblem('linkedin', 'https://lnkd.in/p/d-ir_D5y', posted) ?? '', /9\.5\.0 post/);
+    assert.equal(linkProblem('linkedin', 'https://lnkd.in/p/eAPtvMqu', posted), undefined);
+    assert.match(linkProblem('x', 'https://bsky.app/profile/a/post/b', posted) ?? '', /doesn't look like/);
+  });
+});
+
+describe('bom constants', () => {
+  const constants = "export const JHIPSTER_DEPENDENCIES_VERSION = '9.5.1-SNAPSHOT';\n";
+  const matrix = "const FORCE_BUILD_JHIPSTER_BOM = true;\nexport const JHIPSTER_BOM_BRANCH = 'main';\n";
+  it('sets the bom version for a release', () => {
+    assert.equal(readDependenciesVersion(setDependenciesVersion(constants, '9.5.1')), '9.5.1');
+  });
+  it('points CI at the bom tag for a release and back at main afterwards', () => {
+    const release = setBomBuild(matrix, false, '9.5.1');
+    assert.deepEqual(readBomBuild(release), { force: false, ref: '9.5.1' });
+    assert.deepEqual(readBomBuild(setBomBuild(release, true, 'main')), { force: true, ref: 'main' });
+  });
+  it('fails clearly when the file changed', () => {
+    assert.throws(() => setBomBuild('nothing here', false, '1.0.0'), /Couldn't find FORCE_BUILD_JHIPSTER_BOM/);
+  });
+});
+
+describe('credentials', () => {
+  const settings = '<settings><servers><server><id>other</id><username>u0</username><password>p0</password></server><server><id>central</id><username>token-user</username><password>token-secret</password></server></servers></settings>';
+  const file = join(mkdtempSync(join(tmpdir(), 'm2-')), 'jhipster.settings.xml');
+  writeFileSync(file, settings);
+
+  it('reads the central server', () => {
+    assert.deepEqual(readServer(settings, 'central'), { username: 'token-user', password: 'token-secret' });
+  });
+  it('reports a rejected token without showing it', async () => {
+    let sent = '';
+    const check = await checkCentral('9.5.0', file, async (_url, headers) => {
+      sent = headers.Authorization;
+      return 401;
+    });
+    assert.equal(check.ok, false);
+    assert.match(check.message, /expired or been revoked/);
+    assert.equal(sent, `Bearer ${Buffer.from('token-user:token-secret').toString('base64')}`);
+    for (const secret of ['token-user', 'token-secret', sent.slice(7)]) assert.ok(!JSON.stringify(check).includes(secret));
+  });
+  it('accepts a working token', async () => {
+    const check = await checkCentral('9.5.0', file, async () => 200);
+    assert.equal(check.ok, true);
+  });
+  it('explains a missing settings file', async () => {
+    const check = await checkCentral('9.5.0', join(tmpdir(), 'missing.xml'), async () => 200);
+    assert.equal(check.ok, false);
+    assert.match(check.message, /doesn't exist/);
+  });
+  it('checks that your npm user can publish generator-jhipster, not just that you are logged in', () => {
+    const collaborators = JSON.stringify({ jdubois: 'read-write', 'release-manager': 'read-write', helper: 'read-only' });
+    assert.deepEqual(checkNpmAccess('release-manager', collaborators), { name: 'npm publish access', ok: true, message: 'release-manager can publish generator-jhipster' });
+    const readOnly = checkNpmAccess('helper', collaborators);
+    assert.equal(readOnly.ok, false);
+    assert.match(readOnly.message, /only has read-only access.*403.*npm owner add helper generator-jhipster/);
+    assert.match(checkNpmAccess('newcomer', collaborators).message, /isn't a collaborator on generator-jhipster/);
+    assert.equal(checkNpmAccess('newcomer', undefined).ok, false);
+  });
+  it('finds expired and soon-expiring GPG keys', () => {
+    const now = Date.parse('2026-12-04');
+    const day = 86_400;
+    const sec = (validity: string, expires: number | ''): string => `sec:${validity}:4096:1:ABC:1700000000:${expires}:::::scESC:::+:::23::0:`;
+    assert.equal(checkGpgOutput('', now).ok, false);
+    assert.equal(checkGpgOutput(sec('e', now / 1000 - day), now).ok, false);
+    assert.match(checkGpgOutput(sec('u', now / 1000 + 10 * day), now).message, /under 30 days/);
+    assert.deepEqual(checkGpgOutput(sec('u', ''), now), { name: 'GPG signing key', ok: true, message: 'found and not expired' });
+  });
+});
+
+describe('release items', () => {
+  const item = (number: number) => ({ number, title: `#${number}`, url: '', author: 'a', isPr: true, closedAt: '', labels: [] });
+  it('splits a date range until each search has under 1,000 results', () => {
+    const queries: string[] = [];
+    const items = searchRange('q {range}', '2026-01-01', '2026-01-04', query => {
+      queries.push(query);
+      if (query.endsWith('2026-01-01..2026-01-04')) return { total: 1500, items: [] };
+      return { total: 2, items: [item(queries.length)] };
+    });
+    assert.deepEqual(queries, ['q 2026-01-01..2026-01-04', 'q 2026-01-01..2026-01-02', 'q 2026-01-03..2026-01-04']);
+    assert.equal(items.length, 2);
+  });
+  it('counts issues only for main, where they have no branch to filter on', () => {
+    const asked: string[] = [];
+    const search = (query: string) => {
+      asked.push(query);
+      return { total: 1, items: [item(query.includes('is:issue') ? 2 : 1)] };
+    };
+    assert.deepEqual(releaseItems('main', '2026-09-17', '2026-12-04', search).map(i => i.number), [1, 2]);
+    assert.deepEqual(releaseItems('v9.x_maintenance', '2026-09-17', '2026-12-04', search).map(i => i.number), [1]);
+    assert.ok(asked.some(q => q.includes('base:v9.x_maintenance')));
+  });
+});
+
+describe('publishing', () => {
+  it('watches the publish run just dispatched, not the previous release\'s', () => {
+    const dispatched = Date.parse('2026-12-04T15:00:00Z');
+    const previous = { databaseId: 1, url: 'https://github.com/jhipster/generator-jhipster/actions/runs/1', createdAt: '2026-11-20T10:00:00Z' };
+    const current = { databaseId: 2, url: 'https://github.com/jhipster/generator-jhipster/actions/runs/2', createdAt: '2026-12-04T15:00:03Z' };
+    assert.equal(dispatchedRun([previous], dispatched), undefined);
+    assert.equal(dispatchedRun([current, previous], dispatched), current);
+    assert.equal(dispatchedRun([{ ...current, createdAt: '2026-12-04T14:59:50Z' }], dispatched)?.databaseId, 2, 'allows for clock skew');
+  });
+  it('gives the background processes the same publish mode and dist-tag', () => {
+    assert.deepEqual(optionArgs({ publish: 'actions' }), ['--publish', 'actions']);
+    assert.deepEqual(optionArgs({ publish: 'local', distTag: 'v9-lts' }), ['--publish', 'local', '--dist-tag', 'v9-lts']);
+  });
+});
+
+describe('checking that the release is live', () => {
+  const ctx = { version: '1.2.3', prerelease: true };
+  it('waits until every check passes', async () => {
+    let tries = 0;
+    let pauses = 0;
+    const checks = [
+      { name: 'npm', check: () => true },
+      { name: 'site', check: () => ++tries >= 3 },
+    ];
+    await verify(ctx, checks, { minutes: 5, pause: async () => pauses++ });
+    assert.equal(tries, 3);
+    assert.equal(pauses, 2);
+  });
+  it('fails with what is still missing, so the step stays undone and a rerun checks again', async () => {
+    const checks = [
+      { name: 'npm', check: () => true },
+      { name: 'documentation archive', check: () => false },
+      { name: 'samples', check: () => { throw new Error('rate limited'); } },
+    ];
+    await assert.rejects(verify(ctx, checks, { minutes: 2, pause: async () => undefined }), /these still aren't done: documentation archive, samples\. .*run the same command/);
+  });
+});
+
+describe('state', () => {
+  it('resumes and refuses a different branch', () => {
+    const state = loadState('1.2.3', 'main');
+    state.done.prepare = '2026-12-04T00:00:00Z';
+    saveState(state);
+    assert.equal(loadState('1.2.3', 'main').done.prepare, '2026-12-04T00:00:00Z');
+    assert.throws(() => loadState('1.2.3', 'v1.x'), /was started from main/);
+  });
+  it('replaces the progress file in one step and leaves no temp file behind', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'atomic-')), 'state.json');
+    writeAtomically(file, '{"done":{}}\n');
+    writeAtomically(file, '{"done":{"prepare":"2026-12-04T00:00:00Z"}}\n');
+    assert.equal(readFileSync(file, 'utf8'), '{"done":{"prepare":"2026-12-04T00:00:00Z"}}\n');
+    assert.deepEqual(readdirSync(join(file, '..')), ['state.json']);
+    saveState(loadState('1.2.4', 'main'));
+    assert.ok(!readdirSync(stateDir()).some(name => name.endsWith('.tmp')));
+  });
+  it('remembers posted links across releases', () => {
+    recordLinks('9.5.0', ['https://lnkd.in/p/d-ir_D5y']);
+    assert.equal(postedLinks()['https://lnkd.in/p/d-ir_D5y'], '9.5.0');
+  });
+});
+
+describe('schedule', () => {
+  it('runs once at the vote deadline, in local time', () => {
+    const xml = plist('tech.jhipster.release-1.2.3', new Date(2026, 11, 7, 20, 5), "echo 'a & b'", '/usr/bin');
+    assert.match(xml, /<key>Month<\/key>\s*<integer>12<\/integer>/);
+    assert.match(xml, /<key>Hour<\/key>\s*<integer>20<\/integer>/);
+    assert.match(xml, /echo 'a &amp; b'/);
+  });
+  it('schedules a one-time systemd timer in local time', () => {
+    const when = new Date(2026, 11, 7, 20, 5);
+    assert.equal(onCalendar(when), '2026-12-07 20:05:00');
+    const args = systemdRunArgs('10.0.0-beta.1', when, 'node release.ts', '/usr/bin');
+    assert.deepEqual(args.slice(0, 3), ['--user', '--unit=jhipster-release-10.0.0-beta.1', '--on-calendar=2026-12-07 20:05:00']);
+    assert.deepEqual(args.slice(-3), ['/bin/sh', '-c', 'node release.ts']);
+  });
+  it('runs the milestone job with the same branch and clone folder', () => {
+    // printf stands in for node, so the log shows each argument the job would get.
+    const log = join(mkdtempSync(join(tmpdir(), 'milestone-')), "release's log.txt");
+    const command = milestoneCommand('printf', '%s\\n', '9.4.1', 'v9.x_maintenance', "/home/me/team's src", log);
+    execFileSync('/bin/sh', ['-c', command]);
+    assert.deepEqual(readFileSync(log, 'utf8').split('\n').filter(Boolean), ['9.4.1', 'milestone', '--branch', 'v9.x_maintenance', '--github-folder', "/home/me/team's src"]);
+  });
+});
+
+describe('platforms', () => {
+  const none = () => false;
+  const only = (...cmds: string[]) => (cmd: string) => cmds.includes(cmd);
+  it('tells WSL from Linux', () => {
+    assert.equal(detectOs('darwin'), 'mac');
+    assert.equal(detectOs('linux', 'Linux version 6.6.87.2-microsoft-standard-WSL2'), 'wsl');
+    assert.equal(detectOs('linux', 'Linux version 6.8.0-51-generic (buildd@lcy02-amd64-091)'), 'linux');
+    assert.equal(detectOs('win32'), 'windows');
+  });
+  it('sends Windows users to WSL, since Ansible needs a Unix shell', () => {
+    assert.match(unsupported('windows') ?? '', /wsl --install/);
+    assert.equal(unsupported('linux'), undefined);
+  });
+  it('finds commands on PATH without a shell', () => {
+    const files = new Set(['/usr/local/bin/gh', 'C:\\tools\\gh.exe']);
+    assert.equal(findOnPath('gh', '/usr/bin:/usr/local/bin', f => files.has(f)), '/usr/local/bin/gh');
+    assert.equal(findOnPath('xclip', '/usr/bin', f => files.has(f)), undefined);
+  });
+  it('opens URLs and files on each platform', () => {
+    assert.deepEqual(openCommand('mac', 'https://x.com', none), ['open', ['https://x.com']]);
+    assert.deepEqual(openCommand('linux', 'https://x.com', only('xdg-open')), ['xdg-open', ['https://x.com']]);
+    assert.equal(openCommand('linux', 'https://x.com', none), undefined);
+    assert.deepEqual(openCommand('wsl', 'https://x.com', only('wslview')), ['wslview', ['https://x.com']]);
+    assert.deepEqual(openCommand('wsl', '/home/me/notes.md', none, () => '\\\\wsl$\\Ubuntu\\home\\me\\notes.md'), ['explorer.exe', ['\\\\wsl$\\Ubuntu\\home\\me\\notes.md']]);
+  });
+  it('copies with the right tool and keeps emoji on Windows', () => {
+    assert.deepEqual(clipboardCommand('mac', 'x', none), ['pbcopy', []]);
+    assert.deepEqual(clipboardCommand('linux', 'x', only('wl-copy', 'xclip'), { WAYLAND_DISPLAY: 'wayland-0' }), ['wl-copy', []]);
+    assert.deepEqual(clipboardCommand('linux', 'x', only('wl-copy', 'xclip'), {}), ['xclip', ['-selection', 'clipboard']]);
+    assert.equal(clipboardCommand('linux', 'x', none, {}), undefined);
+    const [cmd, args] = clipboardCommand('wsl', 'JHipster 🤓', none) ?? ['', []];
+    assert.equal(cmd, 'powershell.exe');
+    const encoded = /FromBase64String\('([^']+)'\)/.exec(args.at(-1) ?? '')?.[1] ?? '';
+    assert.equal(Buffer.from(encoded, 'base64').toString('utf8'), 'JHipster 🤓');
+  });
+});
+
+describe('workspace checks', () => {
+  it('lists every missing tool with how to install it', () => {
+    const check = checkTools('linux', cmd => cmd !== 'ansible-playbook' && cmd !== 'gh');
+    assert.equal(check.ok, false);
+    assert.match(check.message, /ansible-playbook \(sudo apt-get install -y ansible\)/);
+    assert.match(check.message, /gh \(see https:\/\/cli.github.com\)/);
+    assert.equal(checkTools('mac', () => true).ok, true);
+  });
+  it('refuses clones on the Windows drive in WSL, where files lose their executable bit', () => {
+    assert.equal(checkFolder('wsl', '/mnt/c/Users/me/dev').ok, false);
+    assert.equal(checkFolder('wsl', '/home/me/dev').ok, true);
+    assert.equal(checkFolder('linux', '/mnt/c/dev').ok, true);
+  });
+  it('requires an executable jhipster command', () => {
+    assert.equal(checkExecutable('/g', () => 0o100755).ok, true);
+    assert.match(checkExecutable('/g', () => 0o100644).message, /isn't executable/);
+    assert.match(checkExecutable('/g', () => { throw new Error('ENOENT'); }).message, /doesn't exist/);
+  });
+  it('stops local commits from being released', () => {
+    assert.equal(checkUnpushed('main', 'upstream', []).ok, true);
+    const check = checkUnpushed('main', 'upstream', ['cf49603 update clients for consul support']);
+    assert.equal(check.ok, false);
+    assert.match(check.message, /1 commit that isn't on upstream\/main.*consul/);
+  });
+  it('lets a rerun through once the release commit is tagged, but not commits made after it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'release-git-'));
+    const env = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, stdio: 'pipe' });
+    const remote = join(root, 'remote.git');
+    const dir = join(root, 'generator-jhipster');
+    git(root, 'init', '--quiet', '--bare', '--initial-branch=main', remote);
+    git(root, 'clone', '--quiet', '--origin', 'upstream', remote, dir);
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Initial commit');
+    git(dir, 'push', '--quiet', 'upstream', 'main');
+    assert.deepEqual(unpushedCommits(dir, 'upstream', 'main', 'v1.0.0'), []);
+
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Release v1.0.0');
+    assert.match(unpushedCommits(dir, 'upstream', 'main', 'v1.0.0').join('\n'), /Release v1\.0\.0/);
+    git(dir, 'tag', 'v1.0.0');
+    assert.deepEqual(unpushedCommits(dir, 'upstream', 'main', 'v1.0.0'), []);
+
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'local change');
+    const after = unpushedCommits(dir, 'upstream', 'main', 'v1.0.0');
+    assert.equal(after.length, 1);
+    assert.match(after[0], /local change/);
+    assert.deepEqual(unpushedCommits(dir, 'upstream', 'no-such-branch', 'v1.0.0'), []);
+  });
+  it('needs the upstream remote the playbooks push to', () => {
+    assert.equal(checkUpstream('upstream\tgit@github.com:jhipster/generator-jhipster.git (push)\n').ok, true);
+    assert.equal(checkUpstream('origin\tgit@github.com:jhipster/generator-jhipster.git (push)\n').ok, false);
+  });
+});
