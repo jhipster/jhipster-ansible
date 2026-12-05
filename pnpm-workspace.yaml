@@ -1,0 +1,10 @@
+# Supply-chain protections for the release tool's devDependencies.
+# Don't install a version until it's 48 hours old, since most malicious releases are pulled within hours.
+# Dependabot reads this too and waits at least as long before opening a PR.
+minimumReleaseAge: 2880
+# Refuse a version published with weaker evidence (no trusted publisher or provenance) than an earlier one, a sign of a hijacked account.
+trustPolicy: no-downgrade
+# Only direct dependencies may come from git or tarball URLs.
+blockExoticSubdeps: true
+# Fail the install if a dependency wants to run a build script that isn't allowed here. None are needed.
+strictDepBuilds: true

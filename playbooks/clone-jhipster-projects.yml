@@ -1,29 +1,30 @@
 ---
-- hosts: localhost
+- name: Clone forks of the JHipster projects
+  hosts: localhost
   roles:
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'generator-jhipster' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'jhipster.github.io' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'documentation-archive' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'jhipster' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'jhipster-core' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'react-jhipster' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'jhipster-registry' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'jhipster-online' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'jhipster-kotlin' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'generator-jhipster-blueprint' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'generator-jhipster-module' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'jhipster-devbox' }
-    - { role: clone-fork, github_upstream: 'jhipster', github_repository: 'jdl-samples' }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "generator-jhipster", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "jhipster.github.io", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "documentation-archive", clone_fork_branch: "gh-pages" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "jhipster", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "jhipster-core", clone_fork_branch: "master" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "react-jhipster", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "jhipster-registry", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "jhipster-online", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "jhipster-kotlin", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "generator-jhipster-blueprint", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "generator-jhipster-module", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "jhipster-devbox", clone_fork_branch: "main" }
+    - { role: clone_fork, clone_fork_upstream: "jhipster", clone_fork_repository: "jdl-samples", clone_fork_branch: "v9" }
   vars_prompt:
     - name: github_baseurl
-      prompt: 'What is your GitHub base URL ?'
-      default: 'git@github.com:'
-      private: no
+      prompt: "What is your GitHub base URL?"
+      default: "git@github.com:"
+      private: false
     - name: github_username
-      prompt: 'What is your GitHub username ?'
-      default: 'jhipster'
-      private: no
+      prompt: "What is your GitHub username?"
+      default: "jhipster"
+      private: false
     - name: github_folder
-      prompt: 'Where do you want to clone all the JHipster projects ?'
-      default: '~/projects/github/jhipster/'
-      private: no
+      prompt: "Where do you want to clone all the JHipster projects?"
+      default: "~/projects/github/jhipster/"
+      private: false

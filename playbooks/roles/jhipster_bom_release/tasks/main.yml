@@ -1,0 +1,36 @@
+---
+- name: Change version to {{ release_version }} # noqa: command-instead-of-module
+  ansible.builtin.command: git checkout {{ release_version }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Deployment to Maven Central
+# Pass the release settings with -s instead of swapping ~/.m2/settings.xml, so a failed deploy
+# leaves your own settings.xml alone and the playbook can be rerun.
+
+- name: Build locally with GPG key
+  ansible.builtin.command: ./mvnw -s {{ '~/.m2/jhipster.settings.xml' | expanduser | quote }} clean install
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Deploy to Maven Central
+  ansible.builtin.command: ./mvnw -s {{ '~/.m2/jhipster.settings.xml' | expanduser | quote }} deploy
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Push # noqa: command-instead-of-module
+  ansible.builtin.command: git push upstream {{ release_version }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Change version for development
+
+- name: Push # noqa: command-instead-of-module
+  ansible.builtin.shell: git checkout main && git push upstream main
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true

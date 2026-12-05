@@ -1,0 +1,41 @@
+---
+# The prepare playbook leaves the release commit and tag on the branch it checked out.
+- name: "Git: get the release branch" # noqa: command-instead-of-module
+  ansible.builtin.shell: "git symbolic-ref --short -q HEAD || { echo 'HEAD is detached, check out the branch you prepared the release on.' >&2; exit 1; }"
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  register: generator_jhipster_release_branch
+  changed_when: false
+
+- name: "NPM: check the dist-tag"
+  ansible.builtin.assert:
+    that: npm_tag != 'beta' or '-' in release_version
+    fail_msg: "{{ release_version }} is not a prerelease, so publish it without the beta dist-tag."
+    quiet: true
+
+- name: "NPM: check a prerelease has a dist-tag"
+  ansible.builtin.assert:
+    that: "'-' not in release_version or npm_tag | length > 0"
+    fail_msg: "{{ release_version }} is a prerelease, so give it a dist-tag such as beta, or npm 10 publishes it as latest."
+    quiet: true
+
+# Publish
+# Without --tag, npm applies "latest", and npm 11 refuses to for a prerelease or for a version lower than the highest one published.
+- name: "NPM: publish to NPM"
+  ansible.builtin.command: npm publish {{ ('--tag ' ~ (npm_tag | quote)) if npm_tag else '' }} --otp {{ npm_otp }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Push to GitHub
+- name: "GitHub: push tag" # noqa: command-instead-of-module
+  ansible.builtin.command: git push upstream {{ release_version }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: "GitHub: push to {{ generator_jhipster_release_branch.stdout }}" # noqa: command-instead-of-module
+  ansible.builtin.command: git push upstream {{ generator_jhipster_release_branch.stdout | quote }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
