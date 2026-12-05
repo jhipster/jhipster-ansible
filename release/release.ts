@@ -18,7 +18,7 @@ import { backgroundTasks, releasePreflight, releaseSteps } from './steps/release
 import { probes, verify } from './steps/verify.ts';
 import { bomOnCentral, bomVersion, preflight, voteOver, voteSteps } from './steps/vote.ts';
 
-const usage = `Usage: npm run release -- <version> [status | milestone | verify] [options]
+const usage = `Usage: pnpm release <version> [status | milestone | verify] [options]
 
   <version>              the version to release, like 10.0.0-beta.1 or 9.5.1
   status                 show what's done and what's next

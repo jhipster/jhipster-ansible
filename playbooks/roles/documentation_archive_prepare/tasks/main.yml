@@ -1,0 +1,65 @@
+---
+# Update with upstream
+- name: Fetch upstream and rebase # noqa: command-instead-of-module
+  ansible.builtin.shell: git checkout gh-pages && git fetch upstream && git rebase upstream/gh-pages
+  args:
+    chdir: "{{ github_folder }}/documentation-archive"
+  changed_when: true
+
+- name: Check out the site at v{{ release_version }} # noqa: command-instead-of-module
+  ansible.builtin.command: git checkout v{{ release_version }}
+  args:
+    chdir: "{{ github_folder }}/jhipster.github.io/"
+  changed_when: true
+
+- name: Install dependencies for website
+  ansible.builtin.command: npm i
+  args:
+    chdir: "{{ github_folder }}/jhipster.github.io/"
+  changed_when: true
+
+- name: Cleanup previous website build if exists
+  ansible.builtin.command: npm run clear
+  args:
+    chdir: "{{ github_folder }}/jhipster.github.io/"
+  changed_when: true
+
+- name: Build website for archive
+  ansible.builtin.command: npm run build -- --locale en
+  args:
+    chdir: "{{ github_folder }}/jhipster.github.io/"
+  environment:
+    SITE_BASE_URL: /documentation-archive/v{{ release_version }}/
+    IS_DOCS_ARCHIVE: "true"
+  changed_when: true
+
+- name: Cleanup previous website archive with same version if exists
+  ansible.builtin.file:
+    path: "{{ github_folder }}/documentation-archive/v{{ release_version }}"
+    state: absent
+
+- name: Copy the documentation archive
+  ansible.builtin.copy:
+    src: "{{ github_folder }}/jhipster.github.io/build/"
+    dest: "{{ github_folder }}/documentation-archive/v{{ release_version }}/"
+    remote_src: true
+    mode: preserve
+
+- name: Switch back to main branch # noqa: command-instead-of-module
+  ansible.builtin.shell: git checkout main && git checkout -- . && git clean -fd
+  args:
+    chdir: "{{ github_folder }}/jhipster.github.io/"
+  changed_when: true
+
+- name: Insert/Update version in index.html
+  ansible.builtin.lineinfile:
+    path: "{{ github_folder }}/documentation-archive/index.html"
+    regexp: '</li><li><a href="v{{ release_version }}/">v{{ release_version }}/</a></li>'
+    insertbefore: "</ul>"
+    line: '      <li><a href="v{{ release_version }}/">v{{ release_version }}/</a></li>'
+
+- name: Commit Release {{ release_version }} # noqa: command-instead-of-module
+  ansible.builtin.shell: git add . && git commit -m 'Release v{{ release_version }}'
+  args:
+    chdir: "{{ github_folder }}/documentation-archive/"
+  changed_when: true

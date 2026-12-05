@@ -1,23 +1,28 @@
 ---
-- hosts: localhost
+- name: Clone a fork
+  hosts: localhost
   roles:
-    - { role: clone-fork }
+    - role: clone_fork
   vars_prompt:
     - name: github_baseurl
-      prompt: 'What is your GitHub base URL ?'
-      default: 'git@github.com:'
-      private: no
+      prompt: "What is your GitHub base URL?"
+      default: "git@github.com:"
+      private: false
     - name: github_username
-      prompt: 'What is your GitHub username ?'
-      default: 'jhipster'
-      private: no
-    - name: github_upstream
-      prompt: 'What is the GitHub upstream ?'
-      private: no
-    - name: github_repository
-      prompt: 'Which repository you want to clone ?'
-      private: no
+      prompt: "What is your GitHub username?"
+      default: "jhipster"
+      private: false
+    - name: clone_fork_upstream
+      prompt: "What is the GitHub upstream?"
+      private: false
+    - name: clone_fork_repository
+      prompt: "Which repository do you want to clone?"
+      private: false
+    - name: clone_fork_branch
+      prompt: "Which branch do you want to update from upstream?"
+      default: "main"
+      private: false
     - name: github_folder
-      prompt: 'Where do you want to clone the project ?'
-      default: '~/projects/github/'
-      private: no
+      prompt: "Where do you want to clone the project?"
+      default: "~/projects/github/"
+      private: false

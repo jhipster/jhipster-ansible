@@ -18,6 +18,14 @@ Or, if you prefer Homebrew:
 brew install ansible
 ```
 
+CI checks the playbooks with the ansible-core and ansible-lint versions locked in `uv.lock`. To use the same versions, install [uv](https://docs.astral.sh/uv/) and run the playbooks through it:
+
+```
+uv sync
+uv run ansible-playbook -v playbooks/clone-fork.yml
+uv run ansible-lint
+```
+
 ### Projects
 
 Before cloning a project, be sure you already forked it, under GitHub.
@@ -43,19 +51,20 @@ ansible-playbook -v playbooks/clone-jhipster-projects.yml
 
 ## Release JHipster with one command
 
-`release/release.ts` runs a whole generator-jhipster release, using the playbooks below. It needs a Node.js LTS release (24 or 26), Ansible, the GitHub CLI, and your clones in one folder (`~/dev` by default). You run the same command twice: when the vote starts, and after it ends.
+`release/release.ts` runs a whole generator-jhipster release, using the playbooks below. It needs a Node.js LTS release (24 or 26), [pnpm](https://pnpm.io/installation), Ansible, the GitHub CLI, and your clones in one folder (`~/dev` by default). You run the same command twice: when the vote starts, and after it ends.
 
 It runs on macOS and Linux. On Windows, run it in WSL with the repositories cloned inside WSL (like `~/dev`), not on the Windows drive: files under `/mnt/c` lose their executable bit, and a release published from there has a `jhipster` command that doesn't run. The tool stops if you try. Ansible doesn't run on Windows itself.
 
 - Links and files open with `open` on macOS, `xdg-open` on Linux, and `wslview` or Explorer in WSL.
 - Text is copied with `pbcopy`, `wl-copy`, `xclip` or `xsel`, or PowerShell in WSL. Without one, the tool tells you which file to copy from.
-- The milestone job is scheduled with launchd on macOS and a systemd user timer on Linux. Without systemd (some WSL setups), run `npm run release -- <version> milestone` after the vote ends; otherwise release day does it.
+- The milestone job is scheduled with launchd on macOS and a systemd user timer on Linux. Without systemd (some WSL setups), run `pnpm release <version> milestone` after the vote ends; otherwise release day does it.
 
 ```
-npm run release -- 10.0.0-beta.1                   # from main
-npm run release -- 9.5.1 --branch v9.x_maintenance # from a maintenance branch
-npm run release -- 10.0.0-beta.1 status            # what's done and what's next
-npm run release -- 10.0.0-beta.1 --dry-run         # show every command without changing anything
+pnpm install
+pnpm release 10.0.0-beta.1                   # from main
+pnpm release 9.5.1 --branch v9.x_maintenance # from a maintenance branch
+pnpm release 10.0.0-beta.1 status            # what's done and what's next
+pnpm release 10.0.0-beta.1 --dry-run         # show every command without changing anything
 ```
 
 **When the vote starts**, it:
@@ -83,7 +92,7 @@ The tool stops before every change for your approval. It saves its progress in `
 
 Publishing to npm uses GitHub Actions trusted publishing (`.github/workflows/publish.yml` in generator-jhipster). Until that's set up, add `--publish local` to publish from your machine with a one-time password.
 
-Run `npm ci` once, then `npm test` for the tests, `npm run typecheck` for TypeScript errors and `npm run lint` for ESLint. CI runs all three.
+Run `pnpm install` once, then `pnpm test` for the tests, `pnpm typecheck` for TypeScript errors and `pnpm lint` for ESLint. CI runs all three. `pnpm-workspace.yaml` turns on pnpm's supply-chain protections: it won't install a version that's less than 48 hours old or that was published with weaker evidence than the one before, and it won't run dependencies' install scripts. Dependabot keeps the dependencies up to date, and Renovate updates the pnpm version in `package.json`, which Dependabot can't. Both wait 48 hours after a release.
 
 ## Roles for Releases
 

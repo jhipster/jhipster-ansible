@@ -31,7 +31,7 @@ export const formatDuration = (ms: number): string => {
 export const log = (version: string, tag: Tag, message: string): void => {
   const file = join(releaseDir(version), 'log.md');
   if (!existsSync(file)) {
-    writeFileSync(file, `# JHipster ${version} release log\n\nWritten by \`npm run release\`. Each line has a time, a tag and, for steps, how long the step took.\n\n`);
+    writeFileSync(file, `# JHipster ${version} release log\n\nWritten by \`pnpm release\`. Each line has a time, a tag and, for steps, how long the step took.\n\n`);
   }
   appendFileSync(file, `- ${stamp()} [${tag}] ${message}\n`);
 };

@@ -1,0 +1,8 @@
+# ansible-lint checks the playbooks only.
+offline: true
+exclude_paths:
+  - .github/
+  - .venv/
+  - node_modules/
+  - release/
+  - playbooks/roles/documentation_archive_prepare/docker/tmp/

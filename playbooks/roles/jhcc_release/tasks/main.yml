@@ -1,0 +1,12 @@
+---
+- name: Push # noqa: command-instead-of-module
+  ansible.builtin.command: git push upstream v{{ release_version }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Push # noqa: command-instead-of-module
+  ansible.builtin.shell: git checkout main && git push upstream main
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true

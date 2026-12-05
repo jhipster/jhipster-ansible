@@ -1,0 +1,44 @@
+---
+- name: Create the folder {{ github_folder }}
+  ansible.builtin.file:
+    path: "{{ github_folder }}"
+    state: directory
+    mode: "0755"
+
+# Each fork is cloned at its default branch, which differs between repositories (main, gh-pages, master, v9).
+- name: Clone your fork of {{ clone_fork_repository }} # noqa: latest[git]
+  ansible.builtin.git:
+    repo: "{{ github_baseurl }}{{ github_username }}/{{ clone_fork_repository }}.git"
+    dest: "{{ github_folder }}/{{ clone_fork_repository }}"
+    clone: true
+    accept_hostkey: true
+    update: true
+
+- name: Add the upstream remote for {{ clone_fork_repository }} # noqa: command-instead-of-module
+  ansible.builtin.command: git remote add upstream {{ github_baseurl }}{{ clone_fork_upstream }}/{{ clone_fork_repository }}.git
+  args:
+    chdir: "{{ github_folder }}/{{ clone_fork_repository }}"
+  register: clone_fork_add_upstream
+  changed_when: clone_fork_add_upstream.rc == 0
+  failed_when: clone_fork_add_upstream.rc != 0 and 'already exists' not in clone_fork_add_upstream.stderr
+
+- name: Config for having pull requests locally
+  ansible.builtin.lineinfile:
+    path: "{{ github_folder }}/{{ clone_fork_repository }}/.git/config"
+    regexp: "^        fetch = \\+refs/pull/\\*/head:refs/remotes/upstream/pr/\\*"
+    insertafter: "^        fetch = +refs/heads/*:refs/remotes/upstream/*"
+    line: "        fetch = +refs/pull/*/head:refs/remotes/upstream/pr/*"
+
+# A rebase can fail on local changes. That shouldn't stop the other repositories from being cloned, so it's reported instead.
+- name: Fetch upstream and rebase {{ clone_fork_branch }} # noqa: command-instead-of-module
+  ansible.builtin.shell: git checkout {{ clone_fork_branch | quote }} && git fetch upstream && git rebase upstream/{{ clone_fork_branch | quote }}
+  args:
+    chdir: "{{ github_folder }}/{{ clone_fork_repository }}"
+  register: clone_fork_rebase
+  changed_when: true
+  ignore_errors: true
+
+- name: Report a failed rebase of {{ clone_fork_repository }}
+  ansible.builtin.debug:
+    msg: "{{ clone_fork_repository }} wasn't updated from upstream/{{ clone_fork_branch }}: {{ clone_fork_rebase.stderr }}"
+  when: clone_fork_rebase is failed

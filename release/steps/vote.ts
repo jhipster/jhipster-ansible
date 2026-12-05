@@ -174,8 +174,8 @@ export const voteSteps: Step[] = [
       const how = scheduleMilestone(ctx.version, ctx.branch, ctx.githubFolder, when, join(ctx.dir, 'milestone.log'));
       if (how) console.log(`  Scheduled with the ${how}.`);
       else {
-        console.log(`  This machine has no launchd or systemd user session, so it can't be scheduled. After the vote ends, run: npm run release -- ${ctx.version} milestone. If you don't, the release run assigns it, which can take 20 minutes for a large release.`);
-        log(ctx.version, 'manual', `Run npm run release -- ${ctx.version} milestone after the vote ends at ${when.toLocaleString()}.`);
+        console.log(`  This machine has no launchd or systemd user session, so it can't be scheduled. After the vote ends, run: pnpm release ${ctx.version} milestone. If you don't, the release run assigns it, which can take 20 minutes for a large release.`);
+        log(ctx.version, 'manual', `Run pnpm release ${ctx.version} milestone after the vote ends at ${when.toLocaleString()}.`);
       }
     },
   },

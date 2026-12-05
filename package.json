@@ -6,6 +6,7 @@
   "engines": {
     "node": "^24.15.0 || >=26.13.0"
   },
+  "packageManager": "pnpm@12.26.0",
   "scripts": {
     "release": "node release/release.ts",
     "test": "node --test release/release.test.ts",
