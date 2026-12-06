@@ -36,8 +36,9 @@ export const progressSections: Section[] = [
       // The prepare and release playbooks, which are one step to the release manager.
       { title: 'Tagged and published to npm', steps: ['summary', 'milestone-update', 'prepare', 'push-tag', 'start-background', 'publish', 'push-branch'] },
       { title: 'GitHub release published, issue and milestone closed', steps: ['github-release', 'close-issue', 'milestones'] },
-      { title: 'jhipster.tech, the documentation archive and the samples updated', steps: ['site', 'archive', 'samples'] },
+      // Opened right after the release, in the background, so contributions can start again as soon as possible.
       { title: '"Prepare for next release" PR', steps: ['start-next-release-pr', 'next-release-pr'] },
+      { title: 'jhipster.tech, the documentation archive and the samples updated', steps: ['site', 'archive', 'samples'] },
       { title: 'Announced', steps: ['announce', 'followup-email', 'invoice'] },
       { title: 'Live everywhere', steps: ['wait-background', 'verify'] },
     ],
