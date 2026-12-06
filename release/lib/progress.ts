@@ -38,7 +38,10 @@ export const progressSections: Section[] = [
       { title: 'GitHub release published, issue and milestone closed', steps: ['github-release', 'close-issue', 'milestones'] },
       // Opened right after the release, in the background, so contributions can start again as soon as possible.
       { title: 'Prepare for next release PR', steps: ['start-next-release-pr', 'next-release-pr'] },
-      { title: 'jhipster.tech, the documentation archive and the samples updated', steps: ['site', 'archive', 'samples'] },
+      // These three run in parallel in the background, from when the tag is pushed.
+      { title: 'Website updated', steps: ['site'] },
+      { title: 'Documentation Archive updated', steps: ['archive'] },
+      { title: 'Sample apps updated', steps: ['samples'] },
       { title: 'Announced', steps: ['announce', 'followup-email', 'invoice'] },
       { title: 'Live everywhere', steps: ['wait-background', 'verify'] },
     ],
@@ -56,8 +59,8 @@ export const progressLinks = ({ version, tag, state, siteUrl }: { version: strin
     publish: [{ label: `generator-jhipster@${version}`, url: `https://www.npmjs.com/package/generator-jhipster/v/${version}` }],
     'github-release': [{ label: tag, url: `${repo}/releases/tag/${tag}` }],
     site: [{ label: 'jhipster.tech', url: siteUrl }],
-    archive: [{ label: 'documentation archive', url: `https://www.jhipster.tech/documentation-archive/${tag}/` }],
-    samples: [{ label: 'sample apps', url: `https://github.com/jhipster/jhipster-sample-app/tree/${tag}` }],
+    archive: [{ label: `jhipster.tech/documentation-archive/${tag}`, url: `https://www.jhipster.tech/documentation-archive/${tag}/` }],
+    samples: [{ label: 'jhipster-sample-app', url: `https://github.com/jhipster/jhipster-sample-app/tree/${tag}` }],
   };
   if (state.vote) links['vote-email'] = [{ label: 'VOTE thread', url: state.vote.url }];
   if (state.sitePr) links['site-pr'] = [{ label: `jhipster.github.io#${state.sitePr}`, url: `https://github.com/jhipster/jhipster.github.io/pull/${state.sitePr}` }];
