@@ -68,7 +68,7 @@ export const progressLinks = ({ version, tag, state, siteUrl }: { version: strin
   if (state.prepareReleasePr) links['prepare-release-pr'] = [{ label: `generator-jhipster#${state.prepareReleasePr}`, url: `${repo}/pull/${state.prepareReleasePr}` }];
   if (state.nextReleasePr) links['next-release-pr'] = [{ label: `generator-jhipster#${state.nextReleasePr}`, url: `${repo}/pull/${state.nextReleasePr}` }];
   if (state.links) {
-    const posts: [string, string | undefined][] = [['X', state.links.x], ['Bluesky', state.links.bluesky], ['LinkedIn', state.links.linkedin]];
+    const posts: [string, string | undefined][] = [['LinkedIn', state.links.linkedin], ['Twitter', state.links.x], ['Bluesky', state.links.bluesky]];
     links.announce = posts.filter((post): post is [string, string] => post[1] !== undefined).map(([label, url]) => ({ label, url }));
   }
   return links;
