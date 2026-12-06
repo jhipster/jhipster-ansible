@@ -27,7 +27,7 @@ export const progressSections: Section[] = [
       { title: 'Release notes PR', steps: ['notes', 'draft-release', 'site-pr'] },
       // The "Prepare for release" PR switches the release branch to the jhipster-bom just released.
       { title: 'jhipster-bom released', steps: ['bom', 'prepare-release-pr'] },
-      { title: 'Release items added to {version} milestone', steps: ['milestone'] },
+      { title: 'Release items added to milestone', steps: ['milestone'] },
     ],
   },
   {
@@ -54,7 +54,7 @@ export type Link = { label: string; url: string };
 export const progressLinks = ({ version, tag, state, siteUrl }: { version: string; tag: string; state: State; siteUrl: string }): Record<string, Link[]> => {
   const repo = `https://github.com/${REPO}`;
   const links: Record<string, Link[]> = {
-    milestone: [{ label: 'issues and PRs', url: `${repo}/issues?q=milestone:${version}` }],
+    milestone: [{ label: version, url: `${repo}/issues?q=milestone:${version}` }],
     'push-tag': [{ label: tag, url: `${repo}/tree/${tag}` }],
     publish: [{ label: `generator-jhipster@${version}`, url: `https://www.npmjs.com/package/generator-jhipster/v/${version}` }],
     'github-release': [{ label: tag, url: `${repo}/releases/tag/${tag}` }],
