@@ -200,13 +200,18 @@ export const startTask = async (ctx: Ctx, id: string): Promise<void> => {
   args.push(...optionArgs(ctx.options));
   if (isDryRun()) args.push('--dry-run');
   const start = Date.now();
+  ctx.active.add(id);
+  ctx.report?.();
   const result = execToLog(process.execPath, args, logFile).then(() => {
     markDone(ctx, id);
     log(ctx.version, 'step', `${task.title} (${Math.round((Date.now() - start) / 1000)}s, in the background)`);
     console.log(`  ✔ ${task.title}`);
   });
   // A failure is reported by "Wait for the background tasks"; without this handler, Node exits on the unhandled rejection.
-  result.catch(() => undefined);
+  result.catch(() => {
+    ctx.active.delete(id);
+    ctx.report?.();
+  });
   running.set(id, result);
 };
 
@@ -319,11 +324,11 @@ export const releaseSteps: Step[] = [
   },
   {
     id: 'close-issue',
-    title: 'Comment on and close the release issue',
+    title: 'Close the release issue',
     run: ctx => {
+      // The progress comment says it's published, since the GitHub release step finished.
       const issue = findReleaseIssue(ctx.version);
       if (!issue || issue.state === 'closed') return;
-      exec('gh', ['issue', 'comment', String(issue.number), '--repo', REPO, '--body', `Published! ${releaseUrl(ctx)}`]);
       exec('gh', ['issue', 'close', String(issue.number), '--repo', REPO]);
     },
   },

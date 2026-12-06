@@ -20,6 +20,12 @@ const { clipboardCommand, detectOs, findOnPath, openCommand, unsupported } = awa
 const { checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } = await import('./lib/workspace.ts');
 const { milestoneCommand, onCalendar, plist, systemdRunArgs } = await import('./lib/schedule.ts');
 const { optionArgs } = await import('./steps/release.ts');
+const { formatTime, postProgress, progressLinks, progressSections, releaseTimeZone, renderProgress } = await import('./lib/progress.ts');
+const { voteSteps } = await import('./steps/vote.ts');
+const { milestoneSteps } = await import('./steps/milestone.ts');
+const { announceSteps } = await import('./steps/announce.ts');
+const { backgroundTasks, releaseSteps } = await import('./steps/release.ts');
+const { runSteps } = await import('./lib/context.ts');
 
 describe('versions', () => {
   it('parses final and prerelease versions', () => {
@@ -226,6 +232,130 @@ describe('state', () => {
   it('remembers posted links across releases', () => {
     recordLinks('9.5.0', ['https://lnkd.in/p/d-ir_D5y']);
     assert.equal(postedLinks()['https://lnkd.in/p/d-ir_D5y'], '9.5.0');
+  });
+});
+
+describe('progress comment', () => {
+  const sections = [
+    { title: 'Vote', items: [{ title: 'Release issue', steps: ['issue'] }, { title: 'Release notes', steps: ['notes', 'draft-release'] }] },
+    { title: 'Release day', items: [{ title: 'Published to v{version}', steps: ['publish', 'push-branch'] }] },
+  ];
+  it('checks off an item when all its steps are done, and marks it while any of them runs', () => {
+    const body = renderProgress({ version: '1.2.3', sections, done: { issue: 'x', notes: 'x', publish: 'x' }, active: ['draft-release'], now: new Date('2026-12-05T21:07:30Z'), timeZone: 'America/Denver' });
+    assert.equal(
+      body,
+      [
+        '## JHipster v1.2.3 release progress',
+        '',
+        '> [!NOTE]',
+        '> Last updated 2026-12-05 14:07 MST (21:07 UTC). The release tool edits this comment as each step finishes.',
+        '',
+        '### Vote',
+        '',
+        '- [x] Release issue',
+        '- [ ] **Release notes** (in progress)',
+        '',
+        '### Release day',
+        '',
+        '- [ ] Published to v1.2.3',
+        '',
+      ].join('\n'),
+    );
+  });
+  it('shows every step except Docker cleanup exactly once', () => {
+    const shown = progressSections.flatMap(section => section.items.flatMap(item => item.steps));
+    const all = [...voteSteps, ...milestoneSteps, ...releaseSteps, ...announceSteps, ...Object.values(backgroundTasks)].map(step => step.id).filter(id => id !== 'docker');
+    assert.deepEqual([...shown].sort(), [...all].sort());
+  });
+  it('links to what each step produced once it is done', () => {
+    const state = { version: '1.2.3', branch: 'main', done: {}, sitePr: 1201, links: { x: 'https://x.com/jhipster/status/1', bluesky: 'https://bsky.app/profile/jhipster.tech/post/2' } };
+    const links = progressLinks({ version: '1.2.3', tag: 'v1.2.3', state, siteUrl: 'https://www.jhipster.tech/2026/12/08/jhipster-release-1.2.3.html' });
+    const shown = [
+      { title: 'Vote', items: [{ title: 'Release notes', steps: ['notes', 'site-pr'] }] },
+      { title: 'Release day', items: [{ title: 'Published to npm', steps: ['publish'] }, { title: 'Announced', steps: ['announce', 'invoice'] }, { title: 'Samples', steps: ['samples'] }] },
+    ];
+    const body = renderProgress({ version: '1.2.3', sections: shown, links, done: { 'site-pr': 'x', publish: 'x', announce: 'x' }, active: [], now: new Date() });
+    assert.match(body, /^- \[ \] Release notes: \[jhipster\.tech PR #1201\]\(https:\/\/github\.com\/jhipster\/jhipster\.github\.io\/pull\/1201\)$/m);
+    assert.match(body, /^- \[x\] Published to npm: \[generator-jhipster@1\.2\.3\]\(https:\/\/www\.npmjs\.com\/package\/generator-jhipster\/v\/1\.2\.3\)$/m);
+    assert.match(body, /^- \[ \] Announced: \[X\]\(https:\/\/x\.com\/jhipster\/status\/1\), \[Bluesky\]\(https:\/\/bsky\.app\/profile\/jhipster\.tech\/post\/2\)$/m);
+    assert.match(body, /^- \[ \] Samples$/m, 'no link before the step is done');
+  });
+  it('only links steps that are in the comment', () => {
+    const shown = new Set(progressSections.flatMap(section => section.items.flatMap(item => item.steps)));
+    const state = { version: '1.2.3', branch: 'main', done: {}, vote: { url: 'u', deadline: 'd' }, sitePr: 1, bomVersion: '9.5.0', prepareReleasePr: 2, links: { x: 'x' } };
+    const ids = Object.keys(progressLinks({ version: '1.2.3', tag: 'v1.2.3', state, siteUrl: 's' }));
+    assert.deepEqual(ids.filter(id => !shown.has(id)), []);
+    assert.equal(ids.length, 13);
+  });
+  it('shows the vote as pending until the release manager confirms the release', () => {
+    const vote = [{ title: 'Vote', items: [{ title: 'Release vote pending', steps: ['vote-email'], checkedBy: 'summary', doneTitle: 'Release vote passed' }] }];
+    const links = { 'vote-email': [{ label: 'VOTE thread', url: 'https://groups.google.com/g/jhipster-dev/c/example' }] };
+    const render = (done: Record<string, string>): string => renderProgress({ version: '1.2.3', sections: vote, links, done, active: [], now: new Date() });
+    assert.match(render({}), /^- \[ \] Release vote pending$/m);
+    assert.match(render({ 'vote-email': 'x' }), /^- \[ \] Release vote pending: \[VOTE thread\]/m);
+    assert.match(render({ 'vote-email': 'x', summary: 'x' }), /^- \[x\] Release vote passed: \[VOTE thread\]/m);
+  });
+  it('says published at the bottom, and drops the last-updated note once everything is checked', () => {
+    const releaseUrl = 'https://github.com/jhipster/generator-jhipster/releases/tag/v1.2.3';
+    const partly = renderProgress({ version: '1.2.3', sections, done: { issue: 'x' }, active: [], releaseUrl, now: new Date() });
+    assert.match(partly, /> \[!NOTE\]/);
+    assert.ok(partly.endsWith(`- [ ] Published to v1.2.3\n\n**Published!** ${releaseUrl}\n`));
+    const done = Object.fromEntries(['issue', 'notes', 'draft-release', 'publish', 'push-branch'].map(id => [id, 'x']));
+    const finished = renderProgress({ version: '1.2.3', sections, done, active: [], releaseUrl, now: new Date() });
+    assert.doesNotMatch(finished, /NOTE|Last updated/);
+    assert.ok(finished.startsWith('## JHipster v1.2.3 release progress\n\n### Vote\n'));
+  });
+  it("shows the time in the release manager's time zone and in UTC", () => {
+    assert.equal(formatTime(new Date('2026-07-04T18:30:00Z'), 'America/Denver'), '2026-07-04 12:30 MDT (18:30 UTC)');
+    assert.equal(formatTime(new Date('2026-12-06T03:15:00Z'), 'America/Denver'), '2026-12-05 20:15 MST (2026-12-06 03:15 UTC)');
+    assert.equal(formatTime(new Date('2026-12-06T03:15:00Z'), 'UTC'), '2026-12-06 03:15 UTC');
+  });
+  it('uses Mountain time unless JHIPSTER_RELEASE_TIMEZONE says otherwise', () => {
+    const saved = process.env.JHIPSTER_RELEASE_TIMEZONE;
+    try {
+      delete process.env.JHIPSTER_RELEASE_TIMEZONE;
+      assert.equal(releaseTimeZone(), 'America/Denver');
+      process.env.JHIPSTER_RELEASE_TIMEZONE = 'Europe/Paris';
+      assert.equal(releaseTimeZone(), 'Europe/Paris');
+      process.env.JHIPSTER_RELEASE_TIMEZONE = 'Mountain';
+      assert.throws(() => releaseTimeZone(), /JHIPSTER_RELEASE_TIMEZONE is "Mountain", which isn't a time zone/);
+    } finally {
+      if (saved === undefined) delete process.env.JHIPSTER_RELEASE_TIMEZONE;
+      else process.env.JHIPSTER_RELEASE_TIMEZONE = saved;
+    }
+  });
+  it('posts one comment once the release issue exists, then edits it, even from the next run', () => {
+    const calls: string[] = [];
+    const found: { issue?: number } = {};
+    const comments = {
+      findIssue: () => found.issue,
+      create: (n: number, body: string) => (calls.push(`create #${n} ${body}`), 4242),
+      update: (id: number, body: string) => void calls.push(`update ${id} ${body}`),
+    };
+    const dir = mkdtempSync(join(tmpdir(), 'progress-'));
+    const ctx = { state: loadState('1.2.5', 'main'), dir };
+    postProgress(ctx, 'first', comments);
+    assert.deepEqual(calls, [], 'nothing to comment on before the issue step');
+    ctx.state.done.issue = 'x';
+    postProgress(ctx, 'second', comments);
+    assert.deepEqual(calls, [], 'no comment while the issue is missing');
+    found.issue = 17;
+    postProgress(ctx, 'third', comments);
+    const next = { state: loadState('1.2.5', 'main'), dir };
+    postProgress(next, 'fourth', comments);
+    assert.deepEqual(calls, ['create #17 third', 'update 4242 fourth']);
+    assert.equal(readFileSync(join(dir, 'progress.md'), 'utf8'), 'fourth');
+  });
+  it('reports each step as it starts and finishes, and clears a failed one', async () => {
+    const seen: string[] = [];
+    const ctx = { version: '1.2.6', state: loadState('1.2.6', 'main'), active: new Set<string>() } as unknown as Parameters<typeof runSteps>[0];
+    ctx.report = () => void seen.push(`${[...ctx.active].join(',') || '-'} done=${Object.keys(ctx.state.done).join(',') || '-'}`);
+    const steps = [
+      { id: 'a', title: 'A', run: () => undefined },
+      { id: 'b', title: 'B', run: () => { throw new Error('boom'); } },
+    ];
+    await assert.rejects(runSteps(ctx, steps), /boom/);
+    assert.deepEqual(seen, ['a done=-', '- done=a', 'b done=a', '- done=a']);
   });
 });
 

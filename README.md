@@ -88,6 +88,8 @@ pnpm release 10.0.0-beta.1 --dry-run         # show every command without changi
 
 Your part is meant to take about 10 minutes, plus the wait for npm's validation and the Pages deploys at the end.
 
+Once the release issue exists, the tool posts a checklist on it of the release's milestones (tagged, published to npm, announced and so on), and edits that same comment as they start and finish, linking to what each one produced (the VOTE thread, the PRs, the tag, the npm version, the GitHub release, the site, the archive, the samples and the posts) so anyone can check it, ending with "Published!" at the bottom. Until every item is checked, a note shows the time of the last update in Mountain time and UTC; set `JHIPSTER_RELEASE_TIMEZONE` to an IANA time zone such as `Europe/Paris` if you release from somewhere else. A dry run writes it to `progress.md` in the drafts folder instead.
+
 The tool stops before every change for your approval. It saves its progress in `~/.jhipster-release/<version>.json`, so after a failure, a Ctrl+C or a restart, you run the same command to continue. Background builds that hadn't finished start again, and the final checks pick up where they were. Drafts and a timed log of each run go in `~/Desktop/jhipster-release-<version>`, or `~/jhipster-release-<version>` when there's no Desktop folder.
 
 Publishing to npm uses GitHub Actions trusted publishing (`.github/workflows/publish.yml` in generator-jhipster). Until that's set up, add `--publish local` to publish from your machine with a one-time password.

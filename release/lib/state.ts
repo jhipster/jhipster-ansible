@@ -20,6 +20,8 @@ export type State = {
   nextReleasePr?: number;
   links?: { linkedin?: string; x?: string; bluesky?: string };
   invoiceAmount?: string;
+  /** The release issue comment that shows the progress, which every run edits. */
+  progressComment?: number;
 };
 
 export const stateDir = (): string => process.env.JHIPSTER_RELEASE_STATE_DIR ?? join(homedir(), '.jhipster-release');
