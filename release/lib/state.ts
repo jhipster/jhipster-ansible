@@ -16,10 +16,23 @@ export type State = {
   milestoneAssigned?: number[];
   bomVersion?: string;
   sitePr?: number;
-  prepareReleasePr?: number;
+  /** The "Prepare for next release" commit pushed after the release, or its PR when the branch only takes PRs. */
+  nextReleaseCommit?: string;
   nextReleasePr?: number;
+  /** The PR with the release commits, when the branch refused the push. */
+  releasePr?: number;
   links?: { linkedin?: string; x?: string; bluesky?: string };
   invoiceAmount?: string;
+  /** The react-jhipster version released with this release, and the GitHub reference the generator used before, to restore. */
+  reactJhipsterVersion?: string;
+  reactJhipsterRef?: string;
+  /** JHipster Online's version for this release, once it's published, and its upgrade PR if main refused the push. */
+  onlineVersion?: string;
+  onlinePr?: number;
+  /** The final checks that passed, by probe id, with when they passed. */
+  live?: Record<string, string>;
+  /** The release issue comment that shows the progress, which every run edits. */
+  progressComment?: number;
 };
 
 export const stateDir = (): string => process.env.JHIPSTER_RELEASE_STATE_DIR ?? join(homedir(), '.jhipster-release');

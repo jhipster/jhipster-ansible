@@ -4,9 +4,11 @@ import type { Ctx } from '../lib/context.ts';
 import { REPO, ghGet, ghTryGet } from '../lib/gh.ts';
 import { log } from '../lib/log.ts';
 import { tryRead } from '../lib/sh.ts';
+import { liveOnlineVersion } from './online.ts';
 import { distTag, siteUrl } from './release.ts';
 
-export type Probe = { name: string; check: () => Promise<boolean> | boolean };
+/** A check that something is live. id names it in the progress comment, whose item stays pending until it passes. */
+export type Probe = { name: string; id?: string; check: () => Promise<boolean> | boolean };
 
 const ok = async (url: string): Promise<boolean> => {
   try {
@@ -32,26 +34,23 @@ const rerunArchiveDeploy = (ctx: Ctx): void => {
 export const probes = (ctx: Ctx): Probe[] => [
   {
     name: `npm ${distTag(ctx)} is ${ctx.version}`,
+    id: 'npm',
     check: () => tryRead('npm', ['view', 'generator-jhipster', `dist-tags.${distTag(ctx)}`]) === ctx.version,
   },
-  { name: 'GitHub release', check: () => ok(`https://github.com/${REPO}/releases/tag/${ctx.tag}`) },
-  { name: 'jhipster.tech release notes', check: () => ok(siteUrl(ctx)) },
+  { name: 'GitHub release', id: 'github-release', check: () => ok(`https://github.com/${REPO}/releases/tag/${ctx.tag}`) },
+  { name: 'jhipster.tech release notes', id: 'site', check: () => ok(siteUrl(ctx)) },
   {
     name: 'documentation archive',
+    id: 'archive',
     check: async () => {
       if (await ok(`https://www.jhipster.tech/documentation-archive/${ctx.tag}/`)) return true;
       rerunArchiveDeploy(ctx);
       return false;
     },
   },
-  { name: 'sample apps tagged', check: () => ghTryGet(`repos/jhipster/jhipster-sample-app/git/ref/tags/${ctx.tag}`) !== undefined },
-  {
-    name: '"Prepare for next release" merged',
-    check: () => {
-      const prs = ghGet<{ items: unknown[] }>('search/issues', { q: `repo:${REPO} is:pr is:merged head:release-${ctx.version}-next` }).items;
-      return prs.length > 0;
-    },
-  },
+  { name: 'sample apps tagged', id: 'samples', check: () => ghTryGet(`repos/jhipster/jhipster-sample-app/git/ref/tags/${ctx.tag}`) !== undefined },
+  // JHipster Online's deploy runs when its release is published, and takes a few minutes.
+  ...(ctx.prerelease ? [] : [{ name: 'start.jhipster.tech', id: 'online', check: async () => ctx.state.onlineVersion !== undefined && (await liveOnlineVersion()) === ctx.state.onlineVersion }]),
 ];
 
 /**
@@ -61,7 +60,7 @@ export const probes = (ctx: Ctx): Probe[] => [
 export const verify = async (
   ctx: Pick<Ctx, 'version' | 'prerelease'>,
   checks: Probe[],
-  { minutes = 120, pause = () => sleep(60_000) }: { minutes?: number; pause?: () => Promise<unknown> } = {},
+  { minutes = 120, pause = () => sleep(60_000), passed = () => undefined }: { minutes?: number; pause?: () => Promise<unknown>; passed?: (probe: Probe) => void } = {},
 ): Promise<void> => {
   const pending = new Map(checks.map(p => [p.name, p]));
   log(ctx.version, 'step', `Checks started: ${[...pending.keys()].join(', ')}.`);
@@ -71,6 +70,7 @@ export const verify = async (
       try {
         if (await probe.check()) {
           pending.delete(name);
+          passed(probe);
           log(ctx.version, 'done', `${name} (after ${minute} minutes)`);
           console.log(`  ✔ ${name}`);
         }
@@ -85,9 +85,4 @@ export const verify = async (
     throw new Error(`After ${minutes} minutes, these still aren't done: ${[...pending.keys()].join(', ')}. Look into them, then run the same command to check again.`);
   }
   log(ctx.version, 'done', `Every check passed. ${ctx.version} is released.`);
-  if (!ctx.prerelease) {
-    const next = `Open the JHipster Online "Upgrade to JHipster ${ctx.version}" PR (empty description), then release JHipster Online after it merges.`;
-    log(ctx.version, 'manual', next);
-    console.log(`\nOne thing left: ${next}`);
-  }
 };

@@ -9,6 +9,7 @@ import { copyToClipboard, exec, isDryRun, open, tryRead } from '../lib/sh.ts';
 import { postedLinks, recordLinks, saveState } from '../lib/state.ts';
 import { composeUrls, fill, graphemes, linkProblem, sections, template, xLength } from '../lib/text.ts';
 import { finalValues, releaseUrl, siteUrl } from './release.ts';
+import { onlineSteps } from './online.ts';
 import { probes, verify } from './verify.ts';
 
 const firstName = (): string => (tryRead('git', ['config', 'user.name']) ?? '').split(' ')[0];
@@ -90,15 +91,24 @@ export const announceSteps: Step[] = [
       }
     },
   },
+  ...onlineSteps,
   {
     id: 'verify',
-    title: 'Wait until npm, the site, the archive, the samples and CI are live',
+    title: 'Wait until npm, the GitHub release, the site, the archive, the samples and JHipster Online are live',
     run: async ctx => {
       if (isDryRun()) {
-        console.log('  [dry-run] would check npm, GitHub, the site, the archive, the samples and CI every minute for up to 2 hours');
+        console.log('  [dry-run] would check npm, the GitHub release, the site, the archive, the samples and JHipster Online every minute for up to 2 hours');
         return;
       }
-      await verify(ctx, probes(ctx));
+      await verify(ctx, probes(ctx), {
+        // Checks off its item in the progress comment.
+        passed: probe => {
+          if (!probe.id) return;
+          ctx.state.live = { ...ctx.state.live, [probe.id]: new Date().toISOString() };
+          saveState(ctx.state);
+          ctx.report?.();
+        },
+      });
     },
   },
 ];

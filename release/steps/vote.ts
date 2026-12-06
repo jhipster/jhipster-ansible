@@ -2,19 +2,20 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { BUILD_MATRIX_CONSTANTS, GENERATOR_CONSTANTS, readBomBuild, readDependenciesVersion, setBomBuild, setDependenciesVersion } from '../lib/constants.ts';
+import { GENERATOR_CONSTANTS, readDependenciesVersion, readRecommendedJava } from '../lib/constants.ts';
 import type { Ctx, Step } from '../lib/context.ts';
 import { checkCentral, checkGitHub, checkGpg, checkNpm, formatChecks, type Check } from '../lib/credentials.ts';
 import { ask, gate, openForReview } from '../lib/gate.ts';
 import { REPO, type Item, findRelease, findReleaseIssue, ghGet, ghWrite, jhipsterRemote, releaseItems } from '../lib/gh.ts';
+import { checkJava, compareJavaVersions, currentJava, findJdk, javaUpdateHint, latestJava, major, useJdk } from '../lib/java.ts';
 import { localDate, log } from '../lib/log.ts';
 import { detectOs } from '../lib/platform.ts';
 import { scheduleMilestone } from '../lib/schedule.ts';
 import { checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } from '../lib/workspace.ts';
-import { copyToClipboard, exec, execInteractive, has, isDryRun, open, read, tryRead } from '../lib/sh.ts';
+import { copyToClipboard, exec, has, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
 import { fill, splitFiles, template } from '../lib/text.ts';
-import { editFile, openPr, remoteFile, updateBuildMatrixSnapshot } from '../lib/worktree.ts';
+import { remoteFile } from '../lib/worktree.ts';
 
 export const NOTES_FILES = ['github-release.md', 'site-release.mdx', 'announcements.md'];
 
@@ -34,7 +35,19 @@ export const bomOnCentral = async (version: string): Promise<boolean> =>
 /** Checks everything that's failed a release before: tokens, keys, logins and a clean checkout. */
 export const preflight = async (ctx: Ctx, opts: { central: boolean }): Promise<void> => {
   const os = detectOs();
+  // Switch to the Java the release needs, like `sdk use java`, so a machine set to another version still works.
+  const wantedJava = readRecommendedJava(remoteFile(ctx, GENERATOR_CONSTANTS));
+  let java = currentJava();
+  if (java === undefined || major(java) !== wantedJava) {
+    const home = findJdk(wantedJava);
+    if (home) {
+      useJdk(home);
+      console.log(`Using Java ${currentJava()} from ${home}, since the release needs Java ${wantedJava}${java ? ` and java is ${java}` : ''}.`);
+      java = currentJava();
+    }
+  }
   const checks: Check[] = [
+    checkJava(java, wantedJava),
     checkTools(os, has),
     checkFolder(os, ctx.githubFolder),
     checkUpstream(read('git', ['remote', '-v'], { cwd: ctx.generatorDir })),
@@ -54,6 +67,10 @@ export const preflight = async (ctx: Ctx, opts: { central: boolean }): Promise<v
   if (failed.length > 0) {
     log(ctx.version, 'blocker', `Preflight failed: ${failed.map(c => `${c.name}: ${c.message}`).join(' ')}`);
     throw new Error('Fix the checks marked ✘, then run the same command again.');
+  }
+  const latest = await latestJava(wantedJava);
+  if (java && latest && compareJavaVersions(java, latest) < 0) {
+    await gate(`Java ${java} is behind ${latest}, the latest Java ${wantedJava} release, which has the latest security fixes. ${javaUpdateHint(latest)}. Continue with ${java} anyway?`);
   }
 };
 
@@ -243,49 +260,6 @@ export const voteSteps: Step[] = [
         const preview = `https://deploy-preview-${ctx.state.sitePr}--jhipster-site.netlify.app/${date.replaceAll('-', '/')}/jhipster-release-${ctx.version}.html`;
         exec('gh', ['issue', 'comment', String(issue.number), '--repo', REPO, '--body', `The release notes are ready for review:\n\n- GitHub: https://github.com/${REPO}/releases (draft)\n- jhipster.tech: ${url} (preview: ${preview})`]);
       }
-    },
-  },
-  {
-    id: 'bom',
-    title: 'Release jhipster-bom',
-    done: async ctx => !bomVersion(ctx).needsRelease || (await bomOnCentral(bomVersion(ctx).version)),
-    run: async ctx => {
-      const { version } = bomVersion(ctx);
-      const vars = `github_folder=${ctx.githubFolder} release_version=${version}`;
-      // After a failed deploy, the release commit and tag already exist, and preparing again stops with "already tagged".
-      const prepared = tryRead('git', ['rev-parse', '-q', '--verify', `refs/tags/${version}`], { cwd: join(ctx.githubFolder, 'jhipster-bom') }) !== undefined;
-      if (prepared) {
-        if (!(await gate(`jhipster-bom ${version} is already tagged, so only the deploy runs again. Deploy it to Maven Central with your Central token and GPG key.`))) return;
-      } else {
-        const next = await ask(`jhipster-bom's next development version after ${version}?`, `${version.replace(/\d+$/, n => String(+n + 1))}-SNAPSHOT`);
-        if (!(await gate(`Prepare and deploy jhipster-bom ${version} to Maven Central with your Central token and GPG key.`))) return;
-        execInteractive('ansible-playbook', ['-v', 'playbooks/jhipster-bom-prepare.yml', '-e', `${vars} next_version=${next}`], { cwd: ctx.ansibleDir });
-      }
-      execInteractive('ansible-playbook', ['-v', 'playbooks/jhipster-bom-release.yml', '-e', vars], { cwd: ctx.ansibleDir });
-      ctx.state.bomVersion = version;
-      saveState(ctx.state);
-    },
-  },
-  {
-    id: 'prepare-release-pr',
-    title: 'Open the "Prepare for release" PR',
-    done: ctx => !bomVersion(ctx).needsRelease && !readBomBuild(remoteFile(ctx, BUILD_MATRIX_CONSTANTS)).force,
-    run: async ctx => {
-      const { version } = bomVersion(ctx);
-      if (!(await gate(`Open a PR on ${ctx.branch} that uses jhipster-bom ${version} (no source build, bom ref ${version}), with auto-merge.`))) return;
-      ctx.state.prepareReleasePr = openPr(ctx, {
-        name: 'prepare',
-        base: ctx.branch,
-        title: `Prepare for ${ctx.version} release`,
-        body: `Uses jhipster-bom ${version} from Maven Central for the ${ctx.version} release.`,
-        commitMessage: `prepare for ${ctx.version} release`,
-        edit: dir => [
-          editFile(dir, GENERATOR_CONSTANTS, text => setDependenciesVersion(text, version)),
-          editFile(dir, BUILD_MATRIX_CONSTANTS, text => setBomBuild(text, false, version)),
-        ],
-        after: updateBuildMatrixSnapshot,
-      });
-      saveState(ctx.state);
     },
   },
 ];

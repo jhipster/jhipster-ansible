@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -14,12 +14,21 @@ const { readBomBuild, readDependenciesVersion, setBomBuild, setDependenciesVersi
 const { checkCentral, checkGpgOutput, checkNpmAccess, readServer } = await import('./lib/credentials.ts');
 const { dispatchedRun, searchRange, releaseItems } = await import('./lib/gh.ts');
 const { loadState, saveState, recordLinks, postedLinks, stateDir, writeAtomically } = await import('./lib/state.ts');
-const { verify } = await import('./steps/verify.ts');
+const { probes, verify } = await import('./steps/verify.ts');
+const { checkJava, compareJavaVersions, findJdk, parseJavaVersion } = await import('./lib/java.ts');
+const { readReactJhipster, readRecommendedJava, setReactJhipster } = await import('./lib/constants.ts');
+const { nextOnlineVersion, readPackageVersion, setBaseImage, setPackageVersion, setPomVersion, usesImage } = await import('./steps/online.ts');
 const { lengthProblems } = await import('./steps/announce.ts');
 const { clipboardCommand, detectOs, findOnPath, openCommand, unsupported } = await import('./lib/platform.ts');
 const { checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } = await import('./lib/workspace.ts');
 const { milestoneCommand, onCalendar, plist, systemdRunArgs } = await import('./lib/schedule.ts');
 const { optionArgs } = await import('./steps/release.ts');
+const { formatTime, postProgress, progressLinks, progressSections, releaseTimeZone, renderProgress } = await import('./lib/progress.ts');
+const { voteSteps } = await import('./steps/vote.ts');
+const { milestoneSteps } = await import('./steps/milestone.ts');
+const { announceSteps } = await import('./steps/announce.ts');
+const { backgroundTasks, releaseSteps } = await import('./steps/release.ts');
+const { runSteps } = await import('./lib/context.ts');
 
 describe('versions', () => {
   it('parses final and prerelease versions', () => {
@@ -192,9 +201,11 @@ describe('checking that the release is live', () => {
       { name: 'npm', check: () => true },
       { name: 'site', check: () => ++tries >= 3 },
     ];
-    await verify(ctx, checks, { minutes: 5, pause: async () => pauses++ });
+    const passed: string[] = [];
+    await verify(ctx, checks, { minutes: 5, pause: async () => pauses++, passed: probe => passed.push(probe.name) });
     assert.equal(tries, 3);
     assert.equal(pauses, 2);
+    assert.deepEqual(passed, ['npm', 'site']);
   });
   it('fails with what is still missing, so the step stays undone and a rerun checks again', async () => {
     const checks = [
@@ -203,6 +214,68 @@ describe('checking that the release is live', () => {
       { name: 'samples', check: () => { throw new Error('rate limited'); } },
     ];
     await assert.rejects(verify(ctx, checks, { minutes: 2, pause: async () => undefined }), /these still aren't done: documentation archive, samples\. .*run the same command/);
+  });
+});
+
+describe('Java', () => {
+  it('reads the version from java --version and compares patch releases', () => {
+    assert.equal(parseJavaVersion('openjdk 21.0.13.1 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-21.0.13.1+2'), '21.0.13.1');
+    assert.equal(parseJavaVersion('java 25 2025-09-16 LTS'), '25');
+    assert.ok(compareJavaVersions('21.0.13', '21.0.13.1') < 0);
+    assert.ok(compareJavaVersions('21.0.13.1', '21.0.9') > 0);
+    assert.equal(compareJavaVersions('21.0.13.1', '21.0.13.1'), 0);
+    assert.equal(readRecommendedJava("export const RECOMMENDED_JAVA_VERSION = '21';"), '21');
+  });
+  it('needs the Java version generator-jhipster recommends', () => {
+    assert.equal(checkJava('21.0.13.1', '21').ok, true);
+    assert.match(checkJava('17.0.17', '21').message, /17\.0\.17 is installed, but the release needs Java 21/);
+    assert.match(checkJava(undefined, '21').message, /java isn't on your PATH/);
+  });
+  it('switches to the newest Temurin of that version installed with SDKMAN', () => {
+    const sdkman = mkdtempSync(join(tmpdir(), 'sdkman-'));
+    for (const name of ['17.0.17-tem', '21.0.2-tem', '21.0.13.1+2-tem', '21.0.14-graalce', '25-tem']) mkdirSync(join(sdkman, name));
+    assert.equal(findJdk('21', sdkman), join(sdkman, '21.0.13.1+2-tem'));
+    assert.equal(findJdk('25', sdkman), join(sdkman, '25-tem'));
+  });
+});
+
+describe('react-jhipster', () => {
+  it('switches the generator between a GitHub reference and an npm version', () => {
+    const pkg = '{\n  "dependencies": {\n    "react": "19.2.0",\n    "react-jhipster": "github:jhipster/react-jhipster#main"\n  }\n}\n';
+    assert.equal(readReactJhipster(pkg), 'github:jhipster/react-jhipster#main');
+    assert.equal(readReactJhipster(setReactJhipster(pkg, '1.2.0')), '1.2.0');
+    assert.equal(setReactJhipster(pkg, '1.2.0').replace('1.2.0', 'github:jhipster/react-jhipster#main'), pkg);
+  });
+  it('only shows react-jhipster in the comment when this release includes one', () => {
+    const sections = progressSections.filter(section => section.title === 'Release day');
+    const render = (done: Record<string, string>, active: string[], reactJhipsterVersion?: string): string => {
+      const links = progressLinks({ version: '1.2.3', tag: 'v1.2.3', state: { version: '1.2.3', branch: 'main', done: {}, reactJhipsterVersion }, siteUrl: 's' });
+      return renderProgress({ version: '1.2.3', sections, links, done, active, now: new Date() });
+    };
+    assert.doesNotMatch(render({}, []), /react-jhipster/);
+    assert.match(render({}, ['react-jhipster']), /\*\*Releasing react-jhipster\.\.\.\*\*/);
+    assert.doesNotMatch(render({ 'react-jhipster': 'x' }, []), /react-jhipster/);
+    assert.match(render({ 'react-jhipster': 'x' }, [], '1.2.0'), /^- \[x\] react-jhipster released: \[react-jhipster@1\.2\.0\]/m);
+  });
+});
+
+describe('JHipster Online', () => {
+  it('upgrades the Docker image and bumps the version, like the Upgrade to JHipster 9.5.0 commit', () => {
+    const dockerfile = 'FROM jhipster/jhipster:v9.4.0\nUSER jhipster\n';
+    assert.equal(usesImage(dockerfile, '9.4.0'), true);
+    assert.equal(usesImage(dockerfile, '9.4.01'), false);
+    assert.equal(setBaseImage(dockerfile, '9.5.0'), 'FROM jhipster/jhipster:v9.5.0\nUSER jhipster\n');
+    const pkg = '{\n  "name": "jhonline",\n  "version": "2.44.0",\n  "devDependencies": {\n    "x": {\n      "version": "1.0.0"\n    }\n  }\n}\n';
+    assert.equal(nextOnlineVersion(readPackageVersion(pkg)), '2.45.0');
+    assert.equal(setPackageVersion(pkg, '2.45.0'), pkg.replace('"2.44.0"', '"2.45.0"'));
+    const pom = '<parent>\n  <version>4.0.0</version>\n</parent>\n<artifactId>jhonline</artifactId>\n    <version>2.44.0</version>\n';
+    assert.equal(setPomVersion(pom, '2.45.0'), pom.replace('2.44.0', '2.45.0'));
+    assert.throws(() => setBaseImage('FROM node:24\n', '9.5.0'), /Couldn't find the FROM jhipster\/jhipster line/);
+  });
+  it('leaves JHipster Online out of the comment for pre-releases', () => {
+    const body = (prerelease: boolean): string => renderProgress({ version: '1.2.3', sections: progressSections, done: {}, active: [], prerelease, now: new Date() });
+    assert.match(body(false), /JHipster Online released/);
+    assert.doesNotMatch(body(true), /JHipster Online/);
   });
 });
 
@@ -226,6 +299,151 @@ describe('state', () => {
   it('remembers posted links across releases', () => {
     recordLinks('9.5.0', ['https://lnkd.in/p/d-ir_D5y']);
     assert.equal(postedLinks()['https://lnkd.in/p/d-ir_D5y'], '9.5.0');
+  });
+});
+
+describe('progress comment', () => {
+  const sections = [
+    { title: 'Vote', items: [{ title: 'Release issue', steps: ['issue'] }, { title: 'Release notes', doing: 'Drafting the release notes...', steps: ['notes', 'draft-release'] }] },
+    { title: 'Release day', items: [{ title: 'Published to v{version}', steps: ['publish', 'push-branch'] }] },
+  ];
+  it('checks off an item when all its steps are done, and marks it while any of them runs', () => {
+    const body = renderProgress({ version: '1.2.3', sections, done: { issue: 'x', notes: 'x', publish: 'x' }, active: ['draft-release'], now: new Date('2026-12-05T21:07:30Z'), timeZone: 'America/Denver' });
+    assert.equal(
+      body,
+      [
+        '## JHipster v1.2.3 release progress',
+        '',
+        '> [!NOTE]',
+        '> Last updated 2026-12-05 14:07 MST (21:07 UTC). The release tool edits this comment as each step finishes.',
+        '',
+        '### Vote',
+        '',
+        '- [x] Release issue',
+        '- [ ] **Drafting the release notes...**',
+        '',
+        '### Release day',
+        '',
+        '- [ ] Published to v1.2.3',
+        '',
+      ].join('\n'),
+    );
+  });
+  it('shows every step exactly once, except Docker cleanup, waiting and the final checks', () => {
+    const shown = progressSections.flatMap(section => section.items.flatMap(item => item.steps));
+    const all = [...voteSteps, ...milestoneSteps, ...releaseSteps, ...announceSteps, ...Object.values(backgroundTasks)].map(step => step.id).filter(id => !['docker', 'wait-background', 'verify'].includes(id));
+    assert.deepEqual([...shown].sort(), [...all].sort());
+  });
+  it('links to what each step produced once it is done', () => {
+    const state = { version: '1.2.3', branch: 'main', done: {}, sitePr: 1201, links: { x: 'https://x.com/jhipster/status/1', bluesky: 'https://bsky.app/profile/jhipster.tech/post/2' } };
+    const links = progressLinks({ version: '1.2.3', tag: 'v1.2.3', state, siteUrl: 'https://www.jhipster.tech/2026/12/08/jhipster-release-1.2.3.html' });
+    const shown = [
+      { title: 'Vote', items: [{ title: 'Release notes', steps: ['notes', 'site-pr'] }] },
+      { title: 'Release day', items: [{ title: 'Published to npm', steps: ['publish'] }, { title: 'Announced', steps: ['announce', 'invoice'] }, { title: 'Samples', steps: ['samples'] }] },
+    ];
+    const body = renderProgress({ version: '1.2.3', sections: shown, links, done: { 'site-pr': 'x', publish: 'x', announce: 'x' }, active: [], now: new Date() });
+    assert.match(body, /^- \[ \] Release notes: \[jhipster\.github\.io#1201\]\(https:\/\/github\.com\/jhipster\/jhipster\.github\.io\/pull\/1201\)$/m);
+    assert.match(body, /^- \[x\] Published to npm: \[generator-jhipster@1\.2\.3\]\(https:\/\/www\.npmjs\.com\/package\/generator-jhipster\/v\/1\.2\.3\)$/m);
+    assert.match(body, /^- \[ \] Announced: \[Twitter\]\(https:\/\/x\.com\/jhipster\/status\/1\), \[Bluesky\]\(https:\/\/bsky\.app\/profile\/jhipster\.tech\/post\/2\)$/m);
+    assert.match(body, /^- \[ \] Samples$/m, 'no link before the step is done');
+  });
+  it('only links steps that are in the comment', () => {
+    const shown = new Set(progressSections.flatMap(section => section.items.flatMap(item => item.steps)));
+    const state = { version: '1.2.3', branch: 'main', done: {}, vote: { url: 'u', deadline: 'd' }, sitePr: 1, bomVersion: '9.5.0', nextReleaseCommit: 'a2f0fe950aa9', links: { x: 'x' } };
+    const ids = Object.keys(progressLinks({ version: '1.2.3', tag: 'v1.2.3', state, siteUrl: 's' }));
+    assert.deepEqual(ids.filter(id => !shown.has(id)), []);
+    assert.equal(ids.length, 13);
+  });
+  it('shows the vote as pending until the release manager confirms the release', () => {
+    const vote = [{ title: 'Vote', items: [{ title: 'Release vote pending', steps: ['vote-email'], checkedBy: 'summary', doneTitle: 'Release vote passed' }] }];
+    const links = { 'vote-email': [{ label: 'VOTE thread', url: 'https://groups.google.com/g/jhipster-dev/c/example' }] };
+    const render = (done: Record<string, string>): string => renderProgress({ version: '1.2.3', sections: vote, links, done, active: [], now: new Date() });
+    assert.match(render({}), /^- \[ \] Release vote pending$/m);
+    assert.match(render({ 'vote-email': 'x' }), /^- \[ \] Release vote pending: \[VOTE thread\]/m);
+    assert.match(render({ 'vote-email': 'x', summary: 'x' }), /^- \[x\] Release vote passed: \[VOTE thread\]/m);
+  });
+  it('says what an item is doing while it runs, without the ellipsis once it has links', () => {
+    const tagged = [{ title: 'Release day', items: [{ title: 'Tagged and published to npm', doing: 'Tagging and publishing to npm...', steps: ['push-tag', 'publish'] }] }];
+    const links = { 'push-tag': [{ label: 'v1.2.3', url: 'https://github.com/jhipster/generator-jhipster/tree/v1.2.3' }] };
+    const render = (done: Record<string, string>): string => renderProgress({ version: '1.2.3', sections: tagged, links, done, active: ['publish'], now: new Date() });
+    assert.match(render({}), /^- \[ \] \*\*Tagging and publishing to npm\.\.\.\*\*$/m);
+    assert.match(render({ 'push-tag': 'x' }), /^- \[ \] \*\*Tagging and publishing to npm\*\*: \[v1\.2\.3\]/m);
+  });
+  it('keeps an item pending until the final checks see it live', () => {
+    const site = [{ title: 'Release day', items: [{ title: 'Release notes PR merged', steps: ['site'], live: 'site' }] }];
+    const links = { site: [{ label: 'jhipster.tech', url: 'https://www.jhipster.tech/' }] };
+    const render = (live: Record<string, string>): string => renderProgress({ version: '1.2.3', sections: site, links, done: { site: 'x' }, live, active: [], now: new Date() });
+    assert.match(render({}), /^- \[ \] Release notes PR merged \(pending\): \[jhipster\.tech\]/m);
+    assert.match(render({}), /Last updated/);
+    assert.match(render({ site: 'x' }), /^- \[x\] Release notes PR merged: \[jhipster\.tech\]/m);
+    assert.doesNotMatch(render({ site: 'x' }), /Last updated/);
+  });
+  it('has an item for every final check', () => {
+    const ctx = { version: '1.2.3', tag: 'v1.2.3', prerelease: false, options: { publish: 'local', distTag: 'latest' }, state: { done: {} } } as unknown as Parameters<typeof probes>[0];
+    const items = new Set(progressSections.flatMap(section => section.items.flatMap(item => (item.live ? [item.live] : []))));
+    assert.deepEqual(probes(ctx).map(probe => probe.id).sort(), [...items].sort());
+  });
+  it('says published at the bottom, and drops the last-updated note once everything is checked', () => {
+    const releaseUrl = 'https://github.com/jhipster/generator-jhipster/releases/tag/v1.2.3';
+    const partly = renderProgress({ version: '1.2.3', sections, done: { issue: 'x' }, active: [], releaseUrl, now: new Date() });
+    assert.match(partly, /> \[!NOTE\]/);
+    assert.ok(partly.endsWith(`- [ ] Published to v1.2.3\n\n**Published!** ${releaseUrl}\n`));
+    const done = Object.fromEntries(['issue', 'notes', 'draft-release', 'publish', 'push-branch'].map(id => [id, 'x']));
+    const finished = renderProgress({ version: '1.2.3', sections, done, active: [], releaseUrl, now: new Date() });
+    assert.doesNotMatch(finished, /NOTE|Last updated/);
+    assert.ok(finished.startsWith('## JHipster v1.2.3 release progress\n\n### Vote\n'));
+  });
+  it("shows the time in the release manager's time zone and in UTC", () => {
+    assert.equal(formatTime(new Date('2026-07-04T18:30:00Z'), 'America/Denver'), '2026-07-04 12:30 MDT (18:30 UTC)');
+    assert.equal(formatTime(new Date('2026-12-06T03:15:00Z'), 'America/Denver'), '2026-12-05 20:15 MST (2026-12-06 03:15 UTC)');
+    assert.equal(formatTime(new Date('2026-12-06T03:15:00Z'), 'UTC'), '2026-12-06 03:15 UTC');
+  });
+  it('uses Mountain time unless JHIPSTER_RELEASE_TIMEZONE says otherwise', () => {
+    const saved = process.env.JHIPSTER_RELEASE_TIMEZONE;
+    try {
+      delete process.env.JHIPSTER_RELEASE_TIMEZONE;
+      assert.equal(releaseTimeZone(), 'America/Denver');
+      process.env.JHIPSTER_RELEASE_TIMEZONE = 'Europe/Paris';
+      assert.equal(releaseTimeZone(), 'Europe/Paris');
+      process.env.JHIPSTER_RELEASE_TIMEZONE = 'Mountain';
+      assert.throws(() => releaseTimeZone(), /JHIPSTER_RELEASE_TIMEZONE is "Mountain", which isn't a time zone/);
+    } finally {
+      if (saved === undefined) delete process.env.JHIPSTER_RELEASE_TIMEZONE;
+      else process.env.JHIPSTER_RELEASE_TIMEZONE = saved;
+    }
+  });
+  it('posts one comment once the release issue exists, then edits it, even from the next run', () => {
+    const calls: string[] = [];
+    const found: { issue?: number } = {};
+    const comments = {
+      findIssue: () => found.issue,
+      create: (n: number, body: string) => (calls.push(`create #${n} ${body}`), 4242),
+      update: (id: number, body: string) => void calls.push(`update ${id} ${body}`),
+    };
+    const dir = mkdtempSync(join(tmpdir(), 'progress-'));
+    const ctx = { state: loadState('1.2.5', 'main'), dir };
+    postProgress(ctx, 'first', comments);
+    assert.deepEqual(calls, [], 'nothing to comment on before the issue step');
+    ctx.state.done.issue = 'x';
+    postProgress(ctx, 'second', comments);
+    assert.deepEqual(calls, [], 'no comment while the issue is missing');
+    found.issue = 17;
+    postProgress(ctx, 'third', comments);
+    const next = { state: loadState('1.2.5', 'main'), dir };
+    postProgress(next, 'fourth', comments);
+    assert.deepEqual(calls, ['create #17 third', 'update 4242 fourth']);
+    assert.equal(readFileSync(join(dir, 'progress.md'), 'utf8'), 'fourth');
+  });
+  it('reports each step as it starts and finishes, and clears a failed one', async () => {
+    const seen: string[] = [];
+    const ctx = { version: '1.2.6', state: loadState('1.2.6', 'main'), active: new Set<string>() } as unknown as Parameters<typeof runSteps>[0];
+    ctx.report = () => void seen.push(`${[...ctx.active].join(',') || '-'} done=${Object.keys(ctx.state.done).join(',') || '-'}`);
+    const steps = [
+      { id: 'a', title: 'A', run: () => undefined },
+      { id: 'b', title: 'B', run: () => { throw new Error('boom'); } },
+    ];
+    await assert.rejects(runSteps(ctx, steps), /boom/);
+    assert.deepEqual(seen, ['a done=-', '- done=a', 'b done=a', '- done=a']);
   });
 });
 
@@ -335,6 +553,31 @@ describe('workspace checks', () => {
     assert.equal(after.length, 1);
     assert.match(after[0], /local change/);
     assert.deepEqual(unpushedCommits(dir, 'upstream', 'no-such-branch', 'v1.0.0'), []);
+  });
+  it("lets the tool's own Prepare for release commit through, but not another commit with its name", () => {
+    const root = mkdtempSync(join(tmpdir(), 'release-git-'));
+    const env = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, stdio: 'pipe' });
+    const remote = join(root, 'remote.git');
+    const dir = join(root, 'generator-jhipster');
+    git(root, 'init', '--quiet', '--bare', '--initial-branch=main', remote);
+    git(root, 'clone', '--quiet', '--origin', 'upstream', remote, dir);
+    mkdirSync(join(dir, 'generators'));
+    writeFileSync(join(dir, 'generators', 'generator-constants.ts'), "export const JHIPSTER_DEPENDENCIES_VERSION = '1.0.0-SNAPSHOT';\n");
+    git(dir, 'add', '.');
+    git(dir, 'commit', '--quiet', '--message', 'Initial commit');
+    git(dir, 'push', '--quiet', 'upstream', 'main');
+
+    writeFileSync(join(dir, 'generators', 'generator-constants.ts'), "export const JHIPSTER_DEPENDENCIES_VERSION = '1.0.0';\n");
+    git(dir, 'commit', '--quiet', '--all', '--message', 'Prepare for 1.0.0 release');
+    assert.deepEqual(unpushedCommits(dir, 'upstream', 'main', 'v1.0.0'), []);
+
+    writeFileSync(join(dir, 'README.md'), 'changed\n');
+    git(dir, 'add', 'README.md');
+    git(dir, 'commit', '--quiet', '--message', 'Prepare for 1.0.0 release');
+    const after = unpushedCommits(dir, 'upstream', 'main', 'v1.0.0');
+    assert.equal(after.length, 1);
+    assert.match(after[0], /Prepare for 1\.0\.0 release/);
   });
   it('needs the upstream remote the playbooks push to', () => {
     assert.equal(checkUpstream('upstream\tgit@github.com:jhipster/generator-jhipster.git (push)\n').ok, true);

@@ -25,6 +25,10 @@ export type Ctx = {
   state: State;
   previousTag: string;
   previousDate: string;
+  /** Step ids running now, in the foreground or the background. */
+  active: Set<string>;
+  /** Called when a step starts, finishes or fails, to update the progress comment. */
+  report?: () => void;
 };
 
 const expandHome = (path: string): string => path.replace(/^~(?=$|\/)/, homedir());
@@ -52,6 +56,7 @@ export const createContext = (version: string, options: Options): Ctx => {
     state: loadState(version, options.branch),
     previousTag,
     previousDate,
+    active: new Set(),
   };
 };
 
@@ -64,9 +69,12 @@ export type Step = {
 };
 
 export const markDone = (ctx: Ctx, id: string): void => {
-  if (isDryRun()) return;
-  ctx.state.done[id] = new Date().toISOString();
-  saveState(ctx.state);
+  ctx.active.delete(id);
+  if (!isDryRun()) {
+    ctx.state.done[id] = new Date().toISOString();
+    saveState(ctx.state);
+  }
+  ctx.report?.();
 };
 
 export const runSteps = async (ctx: Ctx, steps: Step[]): Promise<void> => {
@@ -82,7 +90,15 @@ export const runSteps = async (ctx: Ctx, steps: Step[]): Promise<void> => {
     }
     console.log(`\n▶ ${step.title}`);
     const start = Date.now();
-    await step.run(ctx);
+    ctx.active.add(step.id);
+    ctx.report?.();
+    try {
+      await step.run(ctx);
+    } catch (error) {
+      ctx.active.delete(step.id);
+      ctx.report?.();
+      throw error;
+    }
     markDone(ctx, step.id);
     if (!isDryRun()) log(ctx.version, 'step', `${step.title} (${formatDuration(Date.now() - start)})`);
   }
