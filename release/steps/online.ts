@@ -1,0 +1,171 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import type { Ctx, Step } from '../lib/context.ts';
+import { Stopped, ask, gate } from '../lib/gate.ts';
+import { ghGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
+import { exec, isDryRun, read, tryRead } from '../lib/sh.ts';
+import { saveState } from '../lib/state.ts';
+import { type Repo, editFile, pushCommit } from '../lib/worktree.ts';
+import { releaseUrl } from './release.ts';
+
+/** JHipster Online (start.jhipster.tech) generates apps from the jhipster/jhipster Docker image of a release. */
+export const ONLINE = 'jhipster/jhipster-online';
+export const ONLINE_URL = 'https://start.jhipster.tech';
+
+const replaceOnce = (text: string, pattern: RegExp, replacement: string, what: string): string => {
+  if (!pattern.test(text)) throw new Error(`Couldn't find ${what} in jhipster-online. Has the file changed?`);
+  return text.replace(pattern, replacement);
+};
+
+export const setBaseImage = (dockerfile: string, version: string): string =>
+  replaceOnce(dockerfile, /^FROM jhipster\/jhipster:\S+$/m, `FROM jhipster/jhipster:v${version}`, 'the FROM jhipster/jhipster line in Dockerfile');
+
+export const usesImage = (dockerfile: string, version: string): boolean => new RegExp(`^FROM jhipster/jhipster:v${version.replaceAll('.', '\\.')}$`, 'm').test(dockerfile);
+
+export const readPackageVersion = (packageJson: string): string => (JSON.parse(packageJson) as { version: string }).version;
+
+export const setPackageVersion = (packageJson: string, version: string): string =>
+  replaceOnce(packageJson, /^ {2}"version": "[^"]+"/m, `  "version": "${version}"`, 'the version in package.json');
+
+export const setPomVersion = (pom: string, version: string): string =>
+  replaceOnce(pom, /(<artifactId>jhonline<\/artifactId>\s*<version>)[^<]+(<\/version>)/, `$1${version}$2`, 'the jhonline version in pom.xml');
+
+/** JHipster Online's next version: a minor bump, like 2.44.0 to 2.45.0 for JHipster 9.5.0. */
+export const nextOnlineVersion = (current: string): string => {
+  const [major, minor] = current.split('.').map(Number);
+  return `${major}.${minor + 1}.0`;
+};
+
+const onlineRepo = (ctx: Ctx): Repo => {
+  const dir = join(ctx.githubFolder, 'jhipster-online');
+  if (!existsSync(dir)) throw new Error(`JHipster Online isn't cloned in ${dir}. Clone it with: git clone git@github.com:${ONLINE}.git ${dir}`);
+  return { dir, remote: jhipsterRemote(dir, 'jhipster-online'), slug: ONLINE };
+};
+
+/** Reads a file from jhipster-online's main on GitHub, after fetching it. */
+const mainFile = (repo: Repo, path: string): string => {
+  read('git', ['fetch', '--quiet', repo.remote, 'main'], { cwd: repo.dir });
+  return read('git', ['show', `${repo.remote}/main:${path}`], { cwd: repo.dir });
+};
+
+export const imageOnDockerHub = async (version: string): Promise<boolean> => {
+  try {
+    return (await fetch(`https://hub.docker.com/v2/repositories/jhipster/jhipster/tags/v${version}`)).ok;
+  } catch {
+    return false;
+  }
+};
+
+/** The version start.jhipster.tech is running. */
+export const liveOnlineVersion = async (): Promise<string | undefined> => {
+  try {
+    const response = await fetch(`${ONLINE_URL}/management/info`);
+    return response.ok ? ((await response.json()) as { build?: { version?: string } }).build?.version : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+type Release = { id: number; tag_name: string; draft: boolean; body: string | null; html_url: string };
+
+/**
+ * After the announcements, since generator-jhipster's CI takes about half an hour to publish the jhipster/jhipster
+ * image. Pre-releases leave JHipster Online alone.
+ */
+export const onlineSteps: Step[] = [
+  {
+    id: 'online-image',
+    title: 'Wait for the jhipster/jhipster Docker image',
+    done: async ctx => ctx.prerelease || (await imageOnDockerHub(ctx.version)),
+    run: async ctx => {
+      if (isDryRun()) {
+        console.log(`  [dry-run] would wait for jhipster/jhipster:v${ctx.version} on Docker Hub`);
+        return;
+      }
+      console.log(`  Checking Docker Hub every minute for jhipster/jhipster:v${ctx.version}, for up to 90 minutes.`);
+      for (let i = 0; i < 90; i++) {
+        if (await imageOnDockerHub(ctx.version)) return;
+        await sleep(60_000);
+      }
+      throw new Error(`jhipster/jhipster:v${ctx.version} isn't on Docker Hub after 90 minutes. Check generator-jhipster's Docker workflow for ${ctx.tag}, then run the same command to check again.`);
+    },
+  },
+  {
+    id: 'online-upgrade',
+    title: 'Upgrade JHipster Online',
+    // From main, not the state file, so a rerun after the push doesn't bump the version again.
+    done: ctx => ctx.prerelease || usesImage(mainFile(onlineRepo(ctx), 'Dockerfile'), ctx.version),
+    run: async ctx => {
+      const repo = onlineRepo(ctx);
+      const current = readPackageVersion(mainFile(repo, 'package.json'));
+      const suggested = nextOnlineVersion(current);
+      const next =
+        (await ask(`JHipster Online's version for JHipster ${ctx.version}? (Enter for ${suggested})`, suggested, answer =>
+          answer === '' || /^\d+\.\d+\.\d+$/.test(answer) ? undefined : 'Enter a version like 2.46.0.',
+        )) || suggested;
+      if (!(await gate(`Push "Upgrade to JHipster ${ctx.version}" to jhipster-online's main: the jhipster/jhipster:v${ctx.version} image, and version ${next} in package.json and pom.xml.`))) return;
+      const { pr } = pushCommit(
+        ctx,
+        {
+          name: 'online',
+          base: 'main',
+          title: `Upgrade to JHipster ${ctx.version}`,
+          body: `Bumps the base Docker image to jhipster/jhipster:v${ctx.version} and the project version to ${next} in package.json and pom.xml.`,
+          commitMessage: `Upgrade to JHipster ${ctx.version}`,
+          merge: 'merge',
+          edit: dir => [
+            editFile(dir, 'Dockerfile', text => setBaseImage(text, ctx.version)),
+            editFile(dir, 'package.json', text => setPackageVersion(text, next)),
+            editFile(dir, 'pom.xml', text => setPomVersion(text, next)),
+          ],
+        },
+        repo,
+      );
+      ctx.state.onlinePr = pr;
+      saveState(ctx.state);
+    },
+  },
+  {
+    id: 'online-release',
+    title: 'Tag JHipster Online and publish its release, which deploys start.jhipster.tech',
+    // From GitHub, so a rerun after publishing doesn't try to publish again.
+    done: ctx => {
+      if (ctx.prerelease) return true;
+      const repo = onlineRepo(ctx);
+      if (!usesImage(mainFile(repo, 'Dockerfile'), ctx.version)) return false;
+      const version = readPackageVersion(mainFile(repo, 'package.json'));
+      const published = ghGet<Release[]>(`repos/${ONLINE}/releases`, { per_page: 10 }).some(r => r.tag_name === `v${version}` && !r.draft);
+      if (published) ctx.state.onlineVersion = version;
+      return published;
+    },
+    run: async ctx => {
+      const repo = onlineRepo(ctx);
+      if (!isDryRun() && !usesImage(mainFile(repo, 'Dockerfile'), ctx.version)) {
+        const pr = ctx.state.onlinePr ? ` (https://github.com/${ONLINE}/pull/${ctx.state.onlinePr})` : '';
+        throw new Stopped(`jhipster-online's main doesn't use jhipster/jhipster:v${ctx.version} yet. Merge the upgrade${pr}, then run the same command.`);
+      }
+      const version = isDryRun() ? 'x.y.z' : readPackageVersion(mainFile(repo, 'package.json'));
+      const tag = `v${version}`;
+      const drafts = isDryRun() ? [] : ghGet<Release[]>(`repos/${ONLINE}/releases`, { per_page: 10 }).filter(r => r.draft);
+      const body = [
+        `### JHipster ${ctx.version}`,
+        '',
+        `JHipster Online now generates applications with JHipster ${ctx.version}. See the [JHipster ${ctx.version} release notes](${releaseUrl(ctx)}) for what's new in the generator.`,
+        ...(drafts[0]?.body ? ['', drafts[0].body] : []),
+      ].join('\n');
+      if (!(await gate(`Tag ${tag} on jhipster-online's main and publish its GitHub release, which deploys ${ONLINE_URL}:\n\n${body}`))) return;
+      if (tryRead('git', ['ls-remote', '--exit-code', '--tags', repo.remote, `refs/tags/${tag}`], { cwd: repo.dir }) === undefined) {
+        exec('git', ['tag', tag, `${repo.remote}/main`], { cwd: repo.dir });
+        exec('git', ['push', '--quiet', repo.remote, tag], { cwd: repo.dir });
+      }
+      const fields = { tag_name: tag, name: tag, body, draft: false, make_latest: 'true' };
+      // Release Drafter keeps a draft of the merged PRs; publish that one rather than leave it behind.
+      if (drafts[0]) ghWrite('PATCH', `repos/${ONLINE}/releases/${drafts[0].id}`, fields);
+      else ghWrite('POST', `repos/${ONLINE}/releases`, fields);
+      ctx.state.onlineVersion = version;
+      saveState(ctx.state);
+    },
+  },
+];

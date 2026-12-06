@@ -9,12 +9,13 @@ import { parseArgs } from 'node:util';
 import { type Ctx, createContext, runSteps } from './lib/context.ts';
 import { Stopped } from './lib/gate.ts';
 import { log } from './lib/log.ts';
+import { issueComments, postProgress, progressLinks, progressSections, releaseTimeZone, renderProgress } from './lib/progress.ts';
 import { detectOs, unsupported } from './lib/platform.ts';
 import { setDryRun } from './lib/sh.ts';
 import { parseVersion } from './lib/version.ts';
 import { announceSteps } from './steps/announce.ts';
 import { milestoneSteps } from './steps/milestone.ts';
-import { backgroundTasks, releasePreflight, releaseSteps } from './steps/release.ts';
+import { backgroundTasks, releasePreflight, releaseSteps, releaseUrl, siteUrl } from './steps/release.ts';
 import { probes, verify } from './steps/verify.ts';
 import { bomOnCentral, bomVersion, preflight, voteOver, voteSteps } from './steps/vote.ts';
 
@@ -73,6 +74,41 @@ if (values['dry-run']) {
   process.env.JHIPSTER_RELEASE_DIR ??= mkdtempSync(join(tmpdir(), `jhipster-release-${version}-`));
 }
 
+/** Every step, in the order a release runs them. */
+const sections = [
+  { title: 'When the vote starts', steps: voteSteps },
+  { title: 'When the vote ends', steps: milestoneSteps },
+  { title: 'Release day', steps: [...releaseSteps, ...announceSteps] },
+  { title: 'In the background on release day', steps: Object.values(backgroundTasks) },
+];
+
+/** Keeps the progress comment on the release issue up to date. A failed update is reported once and doesn't stop the release. */
+const reportProgress = (ctx: Ctx): (() => void) => {
+  const comments = issueComments(ctx.version);
+  const timeZone = releaseTimeZone();
+  let warned = false;
+  return () => {
+    const body = renderProgress({
+      version: ctx.version,
+      sections: progressSections,
+      links: progressLinks({ version: ctx.version, tag: ctx.tag, state: ctx.state, siteUrl: siteUrl(ctx) }),
+      done: ctx.state.done,
+      live: ctx.state.live,
+      prerelease: ctx.prerelease,
+      active: ctx.active,
+      releaseUrl: ctx.state.done['github-release'] ? releaseUrl(ctx) : undefined,
+      now: new Date(),
+      timeZone,
+    });
+    try {
+      postProgress(ctx, body, comments);
+    } catch (error) {
+      if (!warned) console.warn(`  Couldn't update the progress comment on the release issue, so it may be behind: ${(error as Error).message}`);
+      warned = true;
+    }
+  };
+};
+
 const status = async (ctx: Ctx): Promise<void> => {
   const line = (id: string, title: string): string => `  ${ctx.state.done[id] ? '✔' : '·'} ${title}`;
   console.log(`JHipster ${ctx.version} from ${ctx.branch} (previous: ${ctx.previousTag}, ${ctx.previousDate})`);
@@ -81,14 +117,10 @@ const status = async (ctx: Ctx): Promise<void> => {
   }
   const bom = bomVersion(ctx);
   console.log(`jhipster-bom ${bom.version}: ${(await bomOnCentral(bom.version)) ? 'on Maven Central' : 'not on Maven Central yet'}`);
-  console.log('\nWhen the vote starts:');
-  for (const step of voteSteps) console.log(line(step.id, step.title));
-  console.log('\nWhen the vote ends:');
-  for (const step of milestoneSteps) console.log(line(step.id, step.title));
-  console.log('\nRelease day:');
-  for (const step of [...releaseSteps, ...announceSteps]) console.log(line(step.id, step.title));
-  console.log('\nIn the background on release day:');
-  for (const task of Object.values(backgroundTasks)) console.log(line(task.id, task.title));
+  for (const section of sections) {
+    console.log(`\n${section.title}:`);
+    for (const step of section.steps) console.log(line(step.id, step.title));
+  }
   console.log(`\nDrafts and the run log: ${ctx.dir}`);
 };
 
@@ -103,6 +135,7 @@ const main = async (): Promise<void> => {
     case 'status':
       return status(ctx);
     case 'milestone':
+      ctx.report = reportProgress(ctx);
       return runSteps(ctx, milestoneSteps);
     case 'verify':
       return verify(ctx, probes(ctx));
@@ -118,6 +151,7 @@ const main = async (): Promise<void> => {
     default:
       throw new Error(`Unknown command ${command}.\n\n${usage}`);
   }
+  ctx.report = reportProgress(ctx);
   const bom = bomVersion(ctx);
   await preflight(ctx, { central: bom.needsRelease && !(await bomOnCentral(bom.version)) });
   await runSteps(ctx, voteSteps);

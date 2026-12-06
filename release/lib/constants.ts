@@ -2,6 +2,8 @@
 
 export const GENERATOR_CONSTANTS = 'generators/generator-constants.ts';
 export const BUILD_MATRIX_CONSTANTS = '.blueprint/github-build-matrix/support/integration-test-constants.ts';
+/** Where generated React apps get react-jhipster: an npm version for releases, or sometimes github:jhipster/react-jhipster#main in between. */
+export const REACT_PACKAGE = 'generators/react/resources/package.json';
 
 const replaceOnce = (text: string, pattern: RegExp, replacement: string, what: string): string => {
   if (!pattern.test(text)) throw new Error(`Couldn't find ${what}. Has the file changed?`);
@@ -34,3 +36,18 @@ export const setBomBuild = (text: string, force: boolean, ref: string): string =
     `export const JHIPSTER_BOM_BRANCH = '${ref}';`,
     'JHIPSTER_BOM_BRANCH',
   );
+
+/** The Java version generator-jhipster recommends, like '21'. */
+export const readRecommendedJava = (text: string): string => {
+  const match = /export const RECOMMENDED_JAVA_VERSION = '(\d+)';/.exec(text);
+  if (!match) throw new Error(`Couldn't find RECOMMENDED_JAVA_VERSION in ${GENERATOR_CONSTANTS}.`);
+  return match[1];
+};
+
+export const readReactJhipster = (text: string): string => {
+  const match = /"react-jhipster": "([^"]+)"/.exec(text);
+  if (!match) throw new Error(`Couldn't find react-jhipster in ${REACT_PACKAGE}.`);
+  return match[1];
+};
+
+export const setReactJhipster = (text: string, value: string): string => replaceOnce(text, /"react-jhipster": "[^"]+"/, `"react-jhipster": "${value}"`, 'react-jhipster');
