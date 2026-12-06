@@ -179,6 +179,13 @@ export const backgroundTasks: Record<string, Step> = {
 
 const running = new Map<string, Promise<void>>();
 
+/** The background task opens the PR in its own process, so the number is looked up here for the progress comment's link. */
+const recordNextReleasePr = (ctx: Ctx): void => {
+  if (ctx.state.nextReleasePr || isDryRun()) return;
+  const number = Number(tryRead('gh', ['pr', 'list', '--repo', REPO, '--head', `release-${ctx.version}-next`, '--state', 'all', '--json', 'number', '--jq', '.[0].number']));
+  if (number) ctx.state.nextReleasePr = number;
+};
+
 /** The options a child release.ts process needs to work out the same dist-tag and publish mode. */
 export const optionArgs = (options: Pick<Options, 'publish' | 'distTag'>): string[] => [
   '--publish',
@@ -190,6 +197,7 @@ export const optionArgs = (options: Pick<Options, 'publish' | 'distTag'>): strin
 export const startTask = async (ctx: Ctx, id: string): Promise<void> => {
   const task = backgroundTasks[id];
   if (ctx.state.done[id] || (task.done && (await task.done(ctx)))) {
+    if (id === 'next-release-pr') recordNextReleasePr(ctx);
     markDone(ctx, id);
     console.log(`✔ ${task.title}`);
     return;
@@ -203,6 +211,7 @@ export const startTask = async (ctx: Ctx, id: string): Promise<void> => {
   ctx.active.add(id);
   ctx.report?.();
   const result = execToLog(process.execPath, args, logFile).then(() => {
+    if (id === 'next-release-pr') recordNextReleasePr(ctx);
     markDone(ctx, id);
     log(ctx.version, 'step', `${task.title} (${Math.round((Date.now() - start) / 1000)}s, in the background)`);
     console.log(`  ✔ ${task.title}`);

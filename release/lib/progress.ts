@@ -37,7 +37,7 @@ export const progressSections: Section[] = [
       { title: 'Tagged and published to npm', steps: ['summary', 'milestone-update', 'prepare', 'push-tag', 'start-background', 'publish', 'push-branch'] },
       { title: 'GitHub release published, issue and milestone closed', steps: ['github-release', 'close-issue', 'milestones'] },
       // Opened right after the release, in the background, so contributions can start again as soon as possible.
-      { title: '"Prepare for next release" PR', steps: ['start-next-release-pr', 'next-release-pr'] },
+      { title: 'Prepare for next release PR', steps: ['start-next-release-pr', 'next-release-pr'] },
       { title: 'jhipster.tech, the documentation archive and the samples updated', steps: ['site', 'archive', 'samples'] },
       { title: 'Announced', steps: ['announce', 'followup-email', 'invoice'] },
       { title: 'Live everywhere', steps: ['wait-background', 'verify'] },
@@ -54,16 +54,16 @@ export const progressLinks = ({ version, tag, state, siteUrl }: { version: strin
     milestone: [{ label: 'issues and PRs', url: `${repo}/issues?q=milestone:${version}` }],
     'push-tag': [{ label: tag, url: `${repo}/tree/${tag}` }],
     publish: [{ label: `generator-jhipster@${version}`, url: `https://www.npmjs.com/package/generator-jhipster/v/${version}` }],
-    'github-release': [{ label: 'GitHub release', url: `${repo}/releases/tag/${tag}` }],
+    'github-release': [{ label: tag, url: `${repo}/releases/tag/${tag}` }],
     site: [{ label: 'jhipster.tech', url: siteUrl }],
     archive: [{ label: 'documentation archive', url: `https://www.jhipster.tech/documentation-archive/${tag}/` }],
     samples: [{ label: 'sample apps', url: `https://github.com/jhipster/jhipster-sample-app/tree/${tag}` }],
-    'next-release-pr': [{ label: 'PR', url: `${repo}/pulls?q=is:pr+head:release-${version}-next` }],
   };
   if (state.vote) links['vote-email'] = [{ label: 'VOTE thread', url: state.vote.url }];
   if (state.sitePr) links['site-pr'] = [{ label: `jhipster.github.io#${state.sitePr}`, url: `https://github.com/jhipster/jhipster.github.io/pull/${state.sitePr}` }];
   if (state.bomVersion) links.bom = [{ label: state.bomVersion, url: `https://central.sonatype.com/artifact/tech.jhipster/jhipster-framework/${state.bomVersion}` }];
   if (state.prepareReleasePr) links['prepare-release-pr'] = [{ label: `generator-jhipster#${state.prepareReleasePr}`, url: `${repo}/pull/${state.prepareReleasePr}` }];
+  if (state.nextReleasePr) links['next-release-pr'] = [{ label: `generator-jhipster#${state.nextReleasePr}`, url: `${repo}/pull/${state.nextReleasePr}` }];
   if (state.links) {
     const posts: [string, string | undefined][] = [['X', state.links.x], ['Bluesky', state.links.bluesky], ['LinkedIn', state.links.linkedin]];
     links.announce = posts.filter((post): post is [string, string] => post[1] !== undefined).map(([label, url]) => ({ label, url }));

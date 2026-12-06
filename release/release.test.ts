@@ -282,7 +282,7 @@ describe('progress comment', () => {
   });
   it('only links steps that are in the comment', () => {
     const shown = new Set(progressSections.flatMap(section => section.items.flatMap(item => item.steps)));
-    const state = { version: '1.2.3', branch: 'main', done: {}, vote: { url: 'u', deadline: 'd' }, sitePr: 1, bomVersion: '9.5.0', prepareReleasePr: 2, links: { x: 'x' } };
+    const state = { version: '1.2.3', branch: 'main', done: {}, vote: { url: 'u', deadline: 'd' }, sitePr: 1, bomVersion: '9.5.0', prepareReleasePr: 2, nextReleasePr: 3, links: { x: 'x' } };
     const ids = Object.keys(progressLinks({ version: '1.2.3', tag: 'v1.2.3', state, siteUrl: 's' }));
     assert.deepEqual(ids.filter(id => !shown.has(id)), []);
     assert.equal(ids.length, 13);
