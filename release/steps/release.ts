@@ -3,15 +3,17 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { BUILD_MATRIX_CONSTANTS, setBomBuild } from '../lib/constants.ts';
+import { BUILD_MATRIX_CONSTANTS, GENERATOR_CONSTANTS, readBomBuild, readDependenciesVersion, setBomBuild, setDependenciesVersion } from '../lib/constants.ts';
 import { type Ctx, type Options, type Step, markDone } from '../lib/context.ts';
 import { Stopped, ask, gate } from '../lib/gate.ts';
 import { REPO, type Item, type Milestone, type WorkflowRun, dispatchedRun, findMilestone, findRelease, findReleaseIssue, ghGet, ghTryGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
 import { localDate, log } from '../lib/log.ts';
+import { saveState } from '../lib/state.ts';
 import { exec, execInteractive, execToLog, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { fill } from '../lib/text.ts';
 import { distTagFor, nextVersion } from '../lib/version.ts';
-import { editFile, openPr, updateBuildMatrixSnapshot } from '../lib/worktree.ts';
+import { isPrepareCommit } from '../lib/workspace.ts';
+import { editFile, pushCommit, remoteFile, updateBuildMatrixSnapshot } from '../lib/worktree.ts';
 import { assignMilestone } from './milestone.ts';
 import { NOTES_FILES, bomOnCentral, bomVersion, notesValues, siteFile, voteOver } from './vote.ts';
 
@@ -38,6 +40,13 @@ export const distTag = (ctx: Ctx): string => {
 export const releaseUrl = (ctx: Ctx): string => `https://github.com/${REPO}/releases/tag/${ctx.tag}`;
 export const siteUrl = (ctx: Ctx): string => `https://www.jhipster.tech/${releaseDate(ctx).replaceAll('-', '/')}/jhipster-release-${ctx.version}.html`;
 
+/** Whether a ref already uses the released jhipster-bom, with no source build in CI. */
+const usesReleasedBom = (ctx: Ctx, ref: string): boolean => {
+  const constants = tryRead('git', ['show', `${ref}:${GENERATOR_CONSTANTS}`], { cwd: ctx.generatorDir });
+  const matrix = tryRead('git', ['show', `${ref}:${BUILD_MATRIX_CONSTANTS}`], { cwd: ctx.generatorDir });
+  return constants !== undefined && matrix !== undefined && !readDependenciesVersion(constants).endsWith('-SNAPSHOT') && !readBomBuild(matrix).force;
+};
+
 /** Everything that has to be true before anything is published. */
 export const releasePreflight = async (ctx: Ctx, force: boolean): Promise<void> => {
   const problems: string[] = [];
@@ -49,10 +58,6 @@ export const releasePreflight = async (ctx: Ctx, force: boolean): Promise<void> 
   }
   const { version: bom } = bomVersion(ctx);
   if (!(await bomOnCentral(bom))) problems.push(`jhipster-bom ${bom} isn't on Maven Central yet, so apps generated with ${ctx.version} can't build.`);
-  if (ctx.state.prepareReleasePr) {
-    const state = read('gh', ['pr', 'view', String(ctx.state.prepareReleasePr), '--repo', REPO, '--json', 'state', '--jq', '.state']);
-    if (state !== 'MERGED') problems.push(`"Prepare for ${ctx.version} release" (#${ctx.state.prepareReleasePr}) is ${state.toLowerCase()}, not merged.`);
-  }
   const milestone = findMilestone(ctx.version);
   const issue = findReleaseIssue(ctx.version);
   if (milestone) {
@@ -160,31 +165,9 @@ export const backgroundTasks: Record<string, Step> = {
       exec('docker', ['image', 'prune', '--all', '--force']);
     },
   },
-  'next-release-pr': {
-    id: 'next-release-pr',
-    title: 'Open the "Prepare for next release" PR',
-    run: ctx => {
-      openPr(ctx, {
-        name: 'next',
-        base: ctx.branch,
-        title: 'Prepare for next release',
-        body: `Builds jhipster-bom from source again after the ${ctx.version} release.`,
-        commitMessage: 'prepare for next release',
-        edit: dir => [editFile(dir, BUILD_MATRIX_CONSTANTS, text => setBomBuild(text, true, 'main'))],
-        after: updateBuildMatrixSnapshot,
-      });
-    },
-  },
 };
 
 const running = new Map<string, Promise<void>>();
-
-/** The background task opens the PR in its own process, so the number is looked up here for the progress comment's link. */
-const recordNextReleasePr = (ctx: Ctx): void => {
-  if (ctx.state.nextReleasePr || isDryRun()) return;
-  const number = Number(tryRead('gh', ['pr', 'list', '--repo', REPO, '--head', `release-${ctx.version}-next`, '--state', 'all', '--json', 'number', '--jq', '.[0].number']));
-  if (number) ctx.state.nextReleasePr = number;
-};
 
 /** The options a child release.ts process needs to work out the same dist-tag and publish mode. */
 export const optionArgs = (options: Pick<Options, 'publish' | 'distTag'>): string[] => [
@@ -197,7 +180,6 @@ export const optionArgs = (options: Pick<Options, 'publish' | 'distTag'>): strin
 export const startTask = async (ctx: Ctx, id: string): Promise<void> => {
   const task = backgroundTasks[id];
   if (ctx.state.done[id] || (task.done && (await task.done(ctx)))) {
-    if (id === 'next-release-pr') recordNextReleasePr(ctx);
     markDone(ctx, id);
     console.log(`✔ ${task.title}`);
     return;
@@ -211,7 +193,6 @@ export const startTask = async (ctx: Ctx, id: string): Promise<void> => {
   ctx.active.add(id);
   ctx.report?.();
   const result = execToLog(process.execPath, args, logFile).then(() => {
-    if (id === 'next-release-pr') recordNextReleasePr(ctx);
     markDone(ctx, id);
     log(ctx.version, 'step', `${task.title} (${Math.round((Date.now() - start) / 1000)}s, in the background)`);
     console.log(`  ✔ ${task.title}`);
@@ -252,6 +233,31 @@ export const releaseSteps: Step[] = [
     },
   },
   {
+    id: 'prepare-commit',
+    title: 'Commit the switch to the released jhipster-bom',
+    done: ctx => [`refs/heads/${ctx.branch}`, `${ctx.remote}/${ctx.branch}`].some(ref => usesReleasedBom(ctx, ref)),
+    run: async ctx => {
+      const { version } = bomVersion(ctx);
+      const dir = ctx.generatorDir;
+      if (read('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: dir })) {
+        throw new Stopped(`${dir} has uncommitted changes. Commit or stash them, then run the same command again.`);
+      }
+      if (!(await gate(`Commit "Prepare for ${ctx.version} release" on ${ctx.branch}: jhipster-bom ${version}, and no source build of it in CI. It goes out with the release commit.`))) return;
+      // The same update as the prepare playbook's first task, so the commit is on top of what gets released.
+      exec('git', ['fetch', '--quiet', ctx.remote], { cwd: dir });
+      const local = tryRead('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${ctx.branch}`], { cwd: dir }) !== undefined;
+      exec('git', ['checkout', '--quiet', ...(local ? [ctx.branch] : ['-b', ctx.branch, '--track', `${ctx.remote}/${ctx.branch}`])], { cwd: dir });
+      exec('git', ['rebase', '--quiet', `${ctx.remote}/${ctx.branch}`], { cwd: dir });
+      const files = [
+        editFile(dir, GENERATOR_CONSTANTS, text => setDependenciesVersion(text, version)),
+        editFile(dir, BUILD_MATRIX_CONSTANTS, text => setBomBuild(text, false, version)),
+      ];
+      updateBuildMatrixSnapshot(dir);
+      exec('git', ['add', '--', ...files, '.blueprint/github-build-matrix'], { cwd: dir });
+      exec('git', ['commit', '--quiet', '--message', `Prepare for ${ctx.version} release`], { cwd: dir });
+    },
+  },
+  {
     id: 'prepare',
     title: `Commit and tag the release`,
     done: ctx => tryRead('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${ctx.tag}`], { cwd: ctx.generatorDir }) !== undefined,
@@ -260,8 +266,8 @@ export const releaseSteps: Step[] = [
         cwd: ctx.ansibleDir,
       });
       const show = isDryRun() ? '' : read('git', ['show', '--stat', '--format=%h %s%n%D', 'HEAD'], { cwd: ctx.generatorDir });
-      // Only the release commit should be new. More means local commits would be released without review.
-      const extra = isDryRun() ? [] : read('git', ['log', '--format=%h %s', `${ctx.remote}/${ctx.branch}..HEAD~1`], { cwd: ctx.generatorDir }).split('\n').filter(Boolean);
+      // Only the release commit and the tool's prepare commit should be new. More means local commits would be released without review.
+      const extra = isDryRun() ? [] : read('git', ['log', '--format=%h %s', `${ctx.remote}/${ctx.branch}..HEAD~1`], { cwd: ctx.generatorDir }).split('\n').filter(Boolean).filter(commit => !isPrepareCommit(ctx.generatorDir, commit, ctx.version));
       const warning = extra.length > 0 ? `\n! These commits aren't on ${ctx.remote}/${ctx.branch} and would be released too:\n  ${extra.join('\n  ')}\n` : '';
       if (!(await gate(`${show}${warning}\nPush ${ctx.tag} and publish it?`))) throw new Stopped('Not pushed. Delete the tag and commit to start over, or rerun to push them.');
     },
@@ -352,10 +358,19 @@ export const releaseSteps: Step[] = [
     },
   },
   {
-    id: 'start-next-release-pr',
-    title: 'Start the "Prepare for next release" PR',
+    id: 'next-release',
+    title: 'Push "Prepare for next release"',
+    done: ctx => readBomBuild(remoteFile(ctx, BUILD_MATRIX_CONSTANTS)).force,
     run: async ctx => {
-      await startTask(ctx, 'next-release-pr');
+      if (!(await gate(`Push "Prepare for next release" to ${ctx.branch}, so CI builds jhipster-bom from source again and ${ctx.branch} is open for contributions.`))) return;
+      ctx.state.nextReleaseCommit = pushCommit(ctx, {
+        name: 'next',
+        base: ctx.branch,
+        commitMessage: 'Prepare for next release',
+        edit: dir => [editFile(dir, BUILD_MATRIX_CONSTANTS, text => setBomBuild(text, true, 'main'))],
+        after: updateBuildMatrixSnapshot,
+      });
+      saveState(ctx.state);
     },
   },
   {
@@ -363,7 +378,7 @@ export const releaseSteps: Step[] = [
     title: 'Wait for the background tasks',
     run: async ctx => {
       // After a failure or an interrupted run, restart the tasks that haven't finished.
-      for (const id of ['site', 'archive', 'samples', 'next-release-pr']) {
+      for (const id of ['site', 'archive', 'samples']) {
         if (!running.has(id)) await startTask(ctx, id);
       }
       const results = await Promise.allSettled(running.values());

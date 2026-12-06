@@ -2,15 +2,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Ctx } from './context.ts';
-import { REPO } from './gh.ts';
 import { exec, execInteractive, isDryRun, read, tryRead } from './sh.ts';
 
-export type PrChange = {
-  /** Short name for the worktree folder and branch, like "prepare" or "next". */
+export type Change = {
+  /** Short name for the worktree folder, like "next". */
   name: string;
+  /** The branch to commit to and push. */
   base: string;
-  title: string;
-  body: string;
   commitMessage: string;
   /** Edits files in the worktree. Returns the paths it changed. */
   edit: (dir: string) => string[];
@@ -31,36 +29,31 @@ export const editFile = (dir: string, path: string, change: (text: string) => st
 };
 
 /**
- * Makes a change in a separate worktree, so your generator-jhipster checkout isn't touched, then pushes a
- * branch to jhipster/generator-jhipster and opens a PR with auto-merge. The worktree folder is named
- * generator-jhipster because the tests find the generator by its folder name.
+ * Makes a change in a separate worktree, so your generator-jhipster checkout isn't touched, then commits it and pushes
+ * it straight to the branch on jhipster/generator-jhipster. Returns the commit, or undefined when the branch already
+ * has the change. The worktree folder is named generator-jhipster because the tests find the generator by its folder name.
  */
-export const openPr = (ctx: Ctx, change: PrChange): number | undefined => {
-  const branch = `release-${ctx.version}-${change.name}`;
+export const pushCommit = (ctx: Ctx, change: Change): string | undefined => {
   const dir = join(ctx.githubFolder, `release-${ctx.version}-${change.name}`, 'generator-jhipster');
   if (isDryRun()) {
-    console.log(`  [dry-run] would edit a worktree of ${ctx.remote}/${change.base} in ${dir}, commit "${change.commitMessage}", push ${branch} and open "${change.title}" with auto-merge`);
+    console.log(`  [dry-run] would edit a worktree of ${ctx.remote}/${change.base} in ${dir}, commit "${change.commitMessage}" and push it to ${change.base}`);
     return undefined;
   }
   tryRead('git', ['worktree', 'remove', '--force', dir], { cwd: ctx.generatorDir });
   read('git', ['fetch', '--quiet', ctx.remote, change.base], { cwd: ctx.generatorDir });
-  read('git', ['worktree', 'add', '--quiet', '-B', branch, dir, `${ctx.remote}/${change.base}`], { cwd: ctx.generatorDir });
+  read('git', ['worktree', 'add', '--quiet', '--detach', dir, `${ctx.remote}/${change.base}`], { cwd: ctx.generatorDir });
   try {
     change.edit(dir);
     if (change.after) change.after(dir);
     if (!read('git', ['status', '--porcelain'], { cwd: dir })) {
-      console.log(`  ${change.base} already has these changes, so there's no PR to open.`);
+      console.log(`  ${change.base} already has these changes, so there's nothing to push.`);
       return undefined;
     }
     exec('git', ['commit', '--quiet', '--all', '--message', change.commitMessage], { cwd: dir });
-    exec('git', ['push', '--quiet', '--force-with-lease', ctx.remote, `HEAD:refs/heads/${branch}`], { cwd: dir });
-    // A rerun after a failure finds the PR from the last try, and `gh pr create` refuses to open a second one.
-    const existing = read('gh', ['pr', 'list', '--repo', REPO, '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url']);
-    const url = existing || exec('gh', ['pr', 'create', '--repo', REPO, '--base', change.base, '--head', branch, '--title', change.title, '--body', change.body]);
-    const number = Number(url.split('/').pop());
-    exec('gh', ['pr', 'merge', String(number), '--repo', REPO, '--auto', '--squash']);
-    console.log(`  Opened ${url} with auto-merge.`);
-    return number;
+    exec('git', ['push', '--quiet', ctx.remote, `HEAD:refs/heads/${change.base}`], { cwd: dir });
+    const sha = read('git', ['rev-parse', 'HEAD'], { cwd: dir });
+    console.log(`  Pushed ${sha.slice(0, 7)} to ${change.base}.`);
+    return sha;
   } finally {
     tryRead('git', ['worktree', 'remove', '--force', dir], { cwd: ctx.generatorDir });
   }

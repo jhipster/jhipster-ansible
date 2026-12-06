@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { BUILD_MATRIX_CONSTANTS, GENERATOR_CONSTANTS, readBomBuild, readDependenciesVersion, setBomBuild, setDependenciesVersion } from '../lib/constants.ts';
+import { GENERATOR_CONSTANTS, readDependenciesVersion } from '../lib/constants.ts';
 import type { Ctx, Step } from '../lib/context.ts';
 import { checkCentral, checkGitHub, checkGpg, checkNpm, formatChecks, type Check } from '../lib/credentials.ts';
 import { ask, gate, openForReview } from '../lib/gate.ts';
@@ -14,7 +14,7 @@ import { checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream,
 import { copyToClipboard, exec, execInteractive, has, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
 import { fill, splitFiles, template } from '../lib/text.ts';
-import { editFile, openPr, remoteFile, updateBuildMatrixSnapshot } from '../lib/worktree.ts';
+import { remoteFile } from '../lib/worktree.ts';
 
 export const NOTES_FILES = ['github-release.md', 'site-release.mdx', 'announcements.md'];
 
@@ -263,28 +263,6 @@ export const voteSteps: Step[] = [
       }
       execInteractive('ansible-playbook', ['-v', 'playbooks/jhipster-bom-release.yml', '-e', vars], { cwd: ctx.ansibleDir });
       ctx.state.bomVersion = version;
-      saveState(ctx.state);
-    },
-  },
-  {
-    id: 'prepare-release-pr',
-    title: 'Open the "Prepare for release" PR',
-    done: ctx => !bomVersion(ctx).needsRelease && !readBomBuild(remoteFile(ctx, BUILD_MATRIX_CONSTANTS)).force,
-    run: async ctx => {
-      const { version } = bomVersion(ctx);
-      if (!(await gate(`Open a PR on ${ctx.branch} that uses jhipster-bom ${version} (no source build, bom ref ${version}), with auto-merge.`))) return;
-      ctx.state.prepareReleasePr = openPr(ctx, {
-        name: 'prepare',
-        base: ctx.branch,
-        title: `Prepare for ${ctx.version} release`,
-        body: `Uses jhipster-bom ${version} from Maven Central for the ${ctx.version} release.`,
-        commitMessage: `prepare for ${ctx.version} release`,
-        edit: dir => [
-          editFile(dir, GENERATOR_CONSTANTS, text => setDependenciesVersion(text, version)),
-          editFile(dir, BUILD_MATRIX_CONSTANTS, text => setBomBuild(text, false, version)),
-        ],
-        after: updateBuildMatrixSnapshot,
-      });
       saveState(ctx.state);
     },
   },

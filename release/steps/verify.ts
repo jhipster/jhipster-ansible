@@ -45,13 +45,6 @@ export const probes = (ctx: Ctx): Probe[] => [
     },
   },
   { name: 'sample apps tagged', check: () => ghTryGet(`repos/jhipster/jhipster-sample-app/git/ref/tags/${ctx.tag}`) !== undefined },
-  {
-    name: '"Prepare for next release" merged',
-    check: () => {
-      const prs = ghGet<{ items: unknown[] }>('search/issues', { q: `repo:${REPO} is:pr is:merged head:release-${ctx.version}-next` }).items;
-      return prs.length > 0;
-    },
-  },
 ];
 
 /**

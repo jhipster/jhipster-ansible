@@ -69,26 +69,26 @@ pnpm release 10.0.0-beta.1 --dry-run         # show every command without changi
 
 **When the vote starts**, it:
 - checks your tools, your GitHub login, SSH key, Sonatype Central token, GPG key and npm setup, so an expired one turns up three days early
-- checks that your local branch has no commits that aren't on GitHub, since those would be released without review
+- checks that your local branch has no commits that aren't on GitHub, since those would be released without review (the tool's own "Prepare for X release" commit is the exception)
 - drafts the VOTE email and opens the jhipster-dev group, with the body on your clipboard; you send it and paste the thread link
 - drafts the release notes, the jhipster.tech post and the announcements for you to review
 - puts the notes in the GitHub draft release and opens the jhipster.github.io PR
 - releases jhipster-bom if it needs a new version
-- opens the "Prepare for X release" PR
 
 **When the vote ends**, a background job assigns the release's issues and pull requests to its milestone. That can take 20 minutes for a large release.
 
 **On release day**, it:
-- tags the release and publishes it to npm
+- commits "Prepare for X release", which switches to the released jhipster-bom, then tags the release and publishes it to npm; both commits go out with the tag
 - builds the jhipster.tech post, the documentation archive and the sample apps in the background
 - publishes the GitHub release, then closes the release issue and the milestone
+- pushes "Prepare for next release" straight to the branch, so CI builds jhipster-bom from source again and it's open for contributions
 - opens X, Bluesky and LinkedIn with the posts filled in, for you to post
 - drafts the reply to the VOTE thread for you to send, and opens Open Collective for your invoice
-- waits until npm, the GitHub release, the site, the archive, the samples and CI are all live, checking every minute for up to 2 hours
+- waits until npm, the GitHub release, the site, the archive and the samples are all live, checking every minute for up to 2 hours
 
 Your part is meant to take about 10 minutes, plus the wait for npm's validation and the Pages deploys at the end.
 
-Once the release issue exists, the tool posts a checklist on it of the release's milestones (tagged, published to npm, announced and so on), and edits that same comment as they start and finish, linking to what each one produced (the VOTE thread, the PRs, the tag, the npm version, the GitHub release, the site, the archive, the samples and the posts) so anyone can check it, ending with "Published!" at the bottom. Until every item is checked, a note shows the time of the last update in Mountain time and UTC; set `JHIPSTER_RELEASE_TIMEZONE` to an IANA time zone such as `Europe/Paris` if you release from somewhere else. A dry run writes it to `progress.md` in the drafts folder instead.
+Once the release issue exists, the tool posts a checklist on it of the release's milestones (tagged, published to npm, announced and so on), and edits that same comment as they start and finish, linking to what each one produced (the VOTE thread, the release notes PR, the tag, the npm version, the GitHub release, the "Prepare for next release" commit, the site, the archive, the samples and the posts) so anyone can check it, ending with "Published!" at the bottom. Until every item is checked, a note shows the time of the last update in Mountain time and UTC; set `JHIPSTER_RELEASE_TIMEZONE` to an IANA time zone such as `Europe/Paris` if you release from somewhere else. A dry run writes it to `progress.md` in the drafts folder instead.
 
 The tool stops before every change for your approval. It saves its progress in `~/.jhipster-release/<version>.json`, so after a failure, a Ctrl+C or a restart, you run the same command to continue. Background builds that hadn't finished start again, and the final checks pick up where they were. Drafts and a timed log of each run go in `~/Desktop/jhipster-release-<version>`, or `~/jhipster-release-<version>` when there's no Desktop folder.
 

@@ -25,8 +25,7 @@ export const progressSections: Section[] = [
       // The tool doesn't count votes: the vote has passed when the release manager confirms the release on release day.
       { title: 'Release vote pending', steps: ['issue', 'vote-email', 'schedule-milestone'], checkedBy: 'summary', doneTitle: 'Release vote passed' },
       { title: 'Release notes PR', steps: ['notes', 'draft-release', 'site-pr'] },
-      // The "Prepare for release" PR switches the release branch to the jhipster-bom just released.
-      { title: 'jhipster-bom released', steps: ['bom', 'prepare-release-pr'] },
+      { title: 'jhipster-bom released', steps: ['bom'] },
       { title: 'Release items added to milestone', steps: ['milestone'] },
     ],
   },
@@ -34,10 +33,10 @@ export const progressSections: Section[] = [
     title: 'Release day',
     items: [
       // The prepare and release playbooks, which are one step to the release manager.
-      { title: 'Tagged and published to npm', steps: ['summary', 'milestone-update', 'prepare', 'push-tag', 'start-background', 'publish', 'push-branch'] },
+      { title: 'Tagged and published to npm', steps: ['summary', 'milestone-update', 'prepare-commit', 'prepare', 'push-tag', 'start-background', 'publish', 'push-branch'] },
       { title: 'GitHub release published, issue and milestone closed', steps: ['github-release', 'close-issue', 'milestones'] },
-      // Opened right after the release, in the background, so contributions can start again as soon as possible.
-      { title: 'Prepare for next release PR', steps: ['start-next-release-pr', 'next-release-pr'] },
+      // Pushed right after the release, so contributions can start again as soon as possible.
+      { title: 'Prepare for next release', steps: ['next-release'] },
       // These three run in parallel in the background, from when the tag is pushed.
       { title: 'Website updated', steps: ['site'] },
       { title: 'Documentation Archive updated', steps: ['archive'] },
@@ -65,8 +64,7 @@ export const progressLinks = ({ version, tag, state, siteUrl }: { version: strin
   if (state.vote) links['vote-email'] = [{ label: 'VOTE thread', url: state.vote.url }];
   if (state.sitePr) links['site-pr'] = [{ label: `jhipster.github.io#${state.sitePr}`, url: `https://github.com/jhipster/jhipster.github.io/pull/${state.sitePr}` }];
   if (state.bomVersion) links.bom = [{ label: state.bomVersion, url: `https://central.sonatype.com/artifact/tech.jhipster/jhipster-framework/${state.bomVersion}` }];
-  if (state.prepareReleasePr) links['prepare-release-pr'] = [{ label: `generator-jhipster#${state.prepareReleasePr}`, url: `${repo}/pull/${state.prepareReleasePr}` }];
-  if (state.nextReleasePr) links['next-release-pr'] = [{ label: `generator-jhipster#${state.nextReleasePr}`, url: `${repo}/pull/${state.nextReleasePr}` }];
+  if (state.nextReleaseCommit) links['next-release'] = [{ label: `generator-jhipster@${state.nextReleaseCommit.slice(0, 7)}`, url: `${repo}/commit/${state.nextReleaseCommit}` }];
   if (state.links) {
     const posts: [string, string | undefined][] = [['LinkedIn', state.links.linkedin], ['Twitter', state.links.x], ['Bluesky', state.links.bluesky]];
     links.announce = posts.filter((post): post is [string, string] => post[1] !== undefined).map(([label, url]) => ({ label, url }));

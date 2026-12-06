@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -282,10 +282,10 @@ describe('progress comment', () => {
   });
   it('only links steps that are in the comment', () => {
     const shown = new Set(progressSections.flatMap(section => section.items.flatMap(item => item.steps)));
-    const state = { version: '1.2.3', branch: 'main', done: {}, vote: { url: 'u', deadline: 'd' }, sitePr: 1, bomVersion: '9.5.0', prepareReleasePr: 2, nextReleasePr: 3, links: { x: 'x' } };
+    const state = { version: '1.2.3', branch: 'main', done: {}, vote: { url: 'u', deadline: 'd' }, sitePr: 1, bomVersion: '9.5.0', nextReleaseCommit: 'a2f0fe950aa9', links: { x: 'x' } };
     const ids = Object.keys(progressLinks({ version: '1.2.3', tag: 'v1.2.3', state, siteUrl: 's' }));
     assert.deepEqual(ids.filter(id => !shown.has(id)), []);
-    assert.equal(ids.length, 13);
+    assert.equal(ids.length, 12);
   });
   it('shows the vote as pending until the release manager confirms the release', () => {
     const vote = [{ title: 'Vote', items: [{ title: 'Release vote pending', steps: ['vote-email'], checkedBy: 'summary', doneTitle: 'Release vote passed' }] }];
@@ -465,6 +465,31 @@ describe('workspace checks', () => {
     assert.equal(after.length, 1);
     assert.match(after[0], /local change/);
     assert.deepEqual(unpushedCommits(dir, 'upstream', 'no-such-branch', 'v1.0.0'), []);
+  });
+  it("lets the tool's own Prepare for release commit through, but not another commit with its name", () => {
+    const root = mkdtempSync(join(tmpdir(), 'release-git-'));
+    const env = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, stdio: 'pipe' });
+    const remote = join(root, 'remote.git');
+    const dir = join(root, 'generator-jhipster');
+    git(root, 'init', '--quiet', '--bare', '--initial-branch=main', remote);
+    git(root, 'clone', '--quiet', '--origin', 'upstream', remote, dir);
+    mkdirSync(join(dir, 'generators'));
+    writeFileSync(join(dir, 'generators', 'generator-constants.ts'), "export const JHIPSTER_DEPENDENCIES_VERSION = '1.0.0-SNAPSHOT';\n");
+    git(dir, 'add', '.');
+    git(dir, 'commit', '--quiet', '--message', 'Initial commit');
+    git(dir, 'push', '--quiet', 'upstream', 'main');
+
+    writeFileSync(join(dir, 'generators', 'generator-constants.ts'), "export const JHIPSTER_DEPENDENCIES_VERSION = '1.0.0';\n");
+    git(dir, 'commit', '--quiet', '--all', '--message', 'Prepare for 1.0.0 release');
+    assert.deepEqual(unpushedCommits(dir, 'upstream', 'main', 'v1.0.0'), []);
+
+    writeFileSync(join(dir, 'README.md'), 'changed\n');
+    git(dir, 'add', 'README.md');
+    git(dir, 'commit', '--quiet', '--message', 'Prepare for 1.0.0 release');
+    const after = unpushedCommits(dir, 'upstream', 'main', 'v1.0.0');
+    assert.equal(after.length, 1);
+    assert.match(after[0], /Prepare for 1\.0\.0 release/);
   });
   it('needs the upstream remote the playbooks push to', () => {
     assert.equal(checkUpstream('upstream\tgit@github.com:jhipster/generator-jhipster.git (push)\n').ok, true);

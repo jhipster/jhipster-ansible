@@ -16,8 +16,8 @@ export type State = {
   milestoneAssigned?: number[];
   bomVersion?: string;
   sitePr?: number;
-  prepareReleasePr?: number;
-  nextReleasePr?: number;
+  /** The "Prepare for next release" commit pushed after the release. */
+  nextReleaseCommit?: string;
   links?: { linkedin?: string; x?: string; bluesky?: string };
   invoiceAmount?: string;
   /** The release issue comment that shows the progress, which every run edits. */
