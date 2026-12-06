@@ -25,8 +25,8 @@ export const progressSections: Section[] = [
       // The tool doesn't count votes: the vote has passed when the release manager confirms the release on release day.
       { title: 'Release vote pending', steps: ['issue', 'vote-email', 'schedule-milestone'], checkedBy: 'summary', doneTitle: 'Release vote passed' },
       { title: 'Release notes PR', steps: ['notes', 'draft-release', 'site-pr'] },
-      { title: 'jhipster-bom released', steps: ['bom'] },
-      { title: '"Prepare for release" PR', steps: ['prepare-release-pr'] },
+      // The "Prepare for release" PR switches the release branch to the jhipster-bom just released.
+      { title: 'jhipster-bom released', steps: ['bom', 'prepare-release-pr'] },
       { title: 'Release items added to {version} milestone', steps: ['milestone'] },
     ],
   },
@@ -62,7 +62,7 @@ export const progressLinks = ({ version, tag, state, siteUrl }: { version: strin
   if (state.vote) links['vote-email'] = [{ label: 'VOTE thread', url: state.vote.url }];
   if (state.sitePr) links['site-pr'] = [{ label: `jhipster.github.io#${state.sitePr}`, url: `https://github.com/jhipster/jhipster.github.io/pull/${state.sitePr}` }];
   if (state.bomVersion) links.bom = [{ label: state.bomVersion, url: `https://central.sonatype.com/artifact/tech.jhipster/jhipster-framework/${state.bomVersion}` }];
-  if (state.prepareReleasePr) links['prepare-release-pr'] = [{ label: `#${state.prepareReleasePr}`, url: `${repo}/pull/${state.prepareReleasePr}` }];
+  if (state.prepareReleasePr) links['prepare-release-pr'] = [{ label: `generator-jhipster#${state.prepareReleasePr}`, url: `${repo}/pull/${state.prepareReleasePr}` }];
   if (state.links) {
     const posts: [string, string | undefined][] = [['X', state.links.x], ['Bluesky', state.links.bluesky], ['LinkedIn', state.links.linkedin]];
     links.announce = posts.filter((post): post is [string, string] => post[1] !== undefined).map(([label, url]) => ({ label, url }));
