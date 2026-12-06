@@ -275,7 +275,7 @@ describe('progress comment', () => {
       { title: 'Release day', items: [{ title: 'Published to npm', steps: ['publish'] }, { title: 'Announced', steps: ['announce', 'invoice'] }, { title: 'Samples', steps: ['samples'] }] },
     ];
     const body = renderProgress({ version: '1.2.3', sections: shown, links, done: { 'site-pr': 'x', publish: 'x', announce: 'x' }, active: [], now: new Date() });
-    assert.match(body, /^- \[ \] Release notes: \[jhipster\.tech PR #1201\]\(https:\/\/github\.com\/jhipster\/jhipster\.github\.io\/pull\/1201\)$/m);
+    assert.match(body, /^- \[ \] Release notes: \[jhipster\.github\.io#1201\]\(https:\/\/github\.com\/jhipster\/jhipster\.github\.io\/pull\/1201\)$/m);
     assert.match(body, /^- \[x\] Published to npm: \[generator-jhipster@1\.2\.3\]\(https:\/\/www\.npmjs\.com\/package\/generator-jhipster\/v\/1\.2\.3\)$/m);
     assert.match(body, /^- \[ \] Announced: \[X\]\(https:\/\/x\.com\/jhipster\/status\/1\), \[Bluesky\]\(https:\/\/bsky\.app\/profile\/jhipster\.tech\/post\/2\)$/m);
     assert.match(body, /^- \[ \] Samples$/m, 'no link before the step is done');
