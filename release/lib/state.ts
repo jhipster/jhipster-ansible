@@ -38,6 +38,8 @@ export type State = {
   reactJhipsterRef?: string;
   /** JHipster Online's version for this release, once it's published, and its upgrade PR if main refused the push. */
   onlineVersion?: string;
+  /** You chose to leave JHipster Online alone. */
+  onlineSkipped?: boolean;
   onlinePr?: number;
   /** The final checks that passed, by probe id, with when they passed. */
   live?: Record<string, string>;

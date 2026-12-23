@@ -38,6 +38,15 @@ export const nextOnlineVersion = (current: string): string => {
   return `${major}.${minor + 1}.0`;
 };
 
+/** Whether this release leaves JHipster Online alone: it generates apps with the latest final release, unless you skipped it. */
+export const skipsOnline = (ctx: Pick<Ctx, 'prerelease' | 'options' | 'state'>): boolean =>
+  ctx.prerelease || ctx.state.onlineSkipped === true || (ctx.options.distTag ?? ctx.state.distTag ?? 'latest') !== 'latest';
+
+const skipOnline = (ctx: Ctx): void => {
+  ctx.state.onlineSkipped = true;
+  saveState(ctx.state);
+};
+
 const onlineRepo = (ctx: Ctx): Repo => {
   const dir = join(ctx.githubFolder, 'jhipster-online');
   if (!existsSync(dir)) throw new Error(`JHipster Online isn't cloned in ${dir}. Clone it with: git clone git@github.com:${ONLINE}.git ${dir}`);
@@ -72,13 +81,13 @@ type Release = { id: number; tag_name: string; draft: boolean; body: string | nu
 
 /**
  * After the announcements, since generator-jhipster's CI takes about half an hour to publish the jhipster/jhipster
- * image. Pre-releases leave JHipster Online alone.
+ * image. Pre-releases and releases of an older major version leave JHipster Online alone.
  */
 export const onlineSteps: Step[] = [
   {
     id: 'online-image',
     title: 'Wait for the jhipster/jhipster Docker image',
-    done: async ctx => ctx.prerelease || (await imageOnDockerHub(ctx.version)),
+    done: async ctx => skipsOnline(ctx) || (await imageOnDockerHub(ctx.version)),
     run: async ctx => {
       if (isDryRun()) {
         console.log(`  [dry-run] would wait for jhipster/jhipster:v${ctx.version} on Docker Hub`);
@@ -96,7 +105,7 @@ export const onlineSteps: Step[] = [
     id: 'online-upgrade',
     title: 'Upgrade JHipster Online',
     // From main, not the state file, so a rerun after the push doesn't bump the version again.
-    done: ctx => ctx.prerelease || usesImage(mainFile(onlineRepo(ctx), 'Dockerfile'), ctx.version),
+    done: ctx => skipsOnline(ctx) || usesImage(mainFile(onlineRepo(ctx), 'Dockerfile'), ctx.version),
     run: async ctx => {
       const repo = onlineRepo(ctx);
       const current = readPackageVersion(mainFile(repo, 'package.json'));
@@ -105,7 +114,7 @@ export const onlineSteps: Step[] = [
         (await ask(`JHipster Online's version for JHipster ${ctx.version}? (Enter for ${suggested})`, suggested, answer =>
           answer === '' || /^\d+\.\d+\.\d+$/.test(answer) ? undefined : 'Enter a version like 2.46.0.',
         )) || suggested;
-      if (!(await gate(`Push "Upgrade to JHipster ${ctx.version}" to jhipster-online's main: the jhipster/jhipster:v${ctx.version} image, and version ${next} in package.json and pom.xml.`))) return;
+      if (!(await gate(`Push "Upgrade to JHipster ${ctx.version}" to jhipster-online's main: the jhipster/jhipster:v${ctx.version} image, and version ${next} in package.json and pom.xml.`, [], { skip: true }))) return skipOnline(ctx);
       const { pr } = pushCommit(
         ctx,
         {
@@ -132,7 +141,7 @@ export const onlineSteps: Step[] = [
     title: 'Tag JHipster Online and publish its release, which deploys start.jhipster.tech',
     // From GitHub, so a rerun after publishing doesn't try to publish again.
     done: ctx => {
-      if (ctx.prerelease) return true;
+      if (skipsOnline(ctx)) return true;
       const repo = onlineRepo(ctx);
       if (!usesImage(mainFile(repo, 'Dockerfile'), ctx.version)) return false;
       const version = readPackageVersion(mainFile(repo, 'package.json'));
@@ -155,9 +164,10 @@ export const onlineSteps: Step[] = [
         `JHipster Online now generates applications with JHipster ${ctx.version}. See the [JHipster ${ctx.version} release notes](${releaseUrl(ctx)}) for what's new in the generator.`,
         ...(drafts[0]?.body ? ['', drafts[0].body] : []),
       ].join('\n');
-      if (!(await gate(`Tag ${tag} on jhipster-online's main and publish its GitHub release, which deploys ${ONLINE_URL}:\n\n${body}`))) return;
+      if (!(await gate(`Tag ${tag} on jhipster-online's main and publish its GitHub release, which deploys ${ONLINE_URL}:\n\n${body}`, [], { skip: true }))) return skipOnline(ctx);
       if (tryRead('git', ['ls-remote', '--exit-code', '--tags', repo.remote, `refs/tags/${tag}`], { cwd: repo.dir }) === undefined) {
-        exec('git', ['tag', tag, `${repo.remote}/main`], { cwd: repo.dir });
+        // --force replaces a tag whose push failed.
+        exec('git', ['tag', '--force', tag, `${repo.remote}/main`], { cwd: repo.dir });
         exec('git', ['push', '--quiet', repo.remote, tag], { cwd: repo.dir });
       }
       const fields = { tag_name: tag, name: tag, body, draft: false, make_latest: 'true' };

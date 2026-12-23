@@ -16,7 +16,8 @@ import { lockState } from './lib/state.ts';
 import { formatVersion, parseVersion } from './lib/version.ts';
 import { announceSteps } from './steps/announce.ts';
 import { milestoneSteps } from './steps/milestone.ts';
-import { backgroundTasks, releasePreflight, releaseSteps, releaseUrl, siteUrl } from './steps/release.ts';
+import { skipsOnline } from './steps/online.ts';
+import { backgroundTasks, finishBackground, releasePreflight, releaseSteps, releaseUrl, siteUrl } from './steps/release.ts';
 import { probes, verify } from './steps/verify.ts';
 import { bomOnCentral, bomVersion, preflight, voteOver, voteSteps } from './steps/vote.ts';
 
@@ -89,7 +90,7 @@ const sections = [
 
 /** Keeps the progress comment on the release issue up to date. A failed update is reported once and doesn't stop the release. */
 const reportProgress = (ctx: Ctx): (() => void) => {
-  const comments = issueComments(ctx.version);
+  const comments = issueComments(ctx);
   const timeZone = releaseTimeZone();
   let warned = false;
   return () => {
@@ -98,8 +99,9 @@ const reportProgress = (ctx: Ctx): (() => void) => {
       sections: progressSections,
       links: progressLinks({ version: ctx.version, tag: ctx.tag, state: ctx.state, siteUrl: siteUrl(ctx) }),
       done: ctx.state.done,
-      live: ctx.state.live,
-      prerelease: ctx.prerelease,
+      // Pushed straight to the branch, it's there already. A PR for it still has to merge.
+      live: { ...(ctx.state.nextReleasePr ? {} : { 'next-release': 'pushed' }), ...ctx.state.live },
+      skipOnline: skipsOnline(ctx),
       active: ctx.active,
       releaseUrl: ctx.state.done['github-release'] ? releaseUrl(ctx) : undefined,
       now: new Date(),
@@ -173,7 +175,8 @@ const main = async (): Promise<void> => {
   console.log(`\n${ctx.version} is released and live. The log is in ${join(ctx.dir, 'log.md')}.`);
 };
 
-main().catch(error => {
+main().catch(async error => {
+  await finishBackground();
   if (error instanceof Stopped) {
     console.log(`\n${error.message}`);
     process.exit(0);

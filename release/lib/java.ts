@@ -21,10 +21,16 @@ export const compareJavaVersions = (a: string, b: string): number => {
 
 export const major = (version: string): string => version.split('.')[0];
 
-/** The version of the java on the PATH (or JAVA_HOME's, once switched). */
-export const currentJava = (): string | undefined => {
-  const output = tryRead('java', ['--version']);
+const versionOf = (java: string): string | undefined => {
+  const output = tryRead(java, ['--version']);
   return output ? parseJavaVersion(output) : undefined;
+};
+
+/** The Java the release would use: mvnw takes JAVA_HOME's when it's set and other tools the PATH's, so the one that isn't `wanted` if they differ. */
+export const currentJava = (wanted: string, read = versionOf): string | undefined => {
+  const path = read('java');
+  const home = process.env.JAVA_HOME;
+  return !home || path === undefined || major(path) !== wanted ? path : read(join(home, 'bin', 'java'));
 };
 
 /** The latest GA release of a Java version from Adoptium, which includes the latest security fixes, like 21.0.13.1. */
@@ -65,7 +71,7 @@ export const javaUpdateHint = (version: string, sdkman = existsSync(join(homedir
 
 /** Java has to be the version generator-jhipster recommends, which jhipster-bom's build and the samples use. */
 export const checkJava = (version: string | undefined, wanted: string): Check => {
-  if (!version) return { name: 'Java', ok: false, message: `java isn't on your PATH. Install Java ${wanted}, for example from https://adoptium.net/temurin/releases/` };
+  if (!version) return { name: 'Java', ok: false, message: `java doesn't run from your PATH or JAVA_HOME. Install Java ${wanted}, for example from https://adoptium.net/temurin/releases/` };
   return major(version) === wanted
     ? { name: 'Java', ok: true, message: version }
     : { name: 'Java', ok: false, message: `${version} is installed, but the release needs Java ${wanted}, and none was found in SDKMAN or java_home. Install Java ${wanted}, for example from https://adoptium.net/temurin/releases/` };

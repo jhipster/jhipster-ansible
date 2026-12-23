@@ -16,6 +16,7 @@ import { copyToClipboard, exec, has, isDryRun, open, read, tryRead } from '../li
 import { saveState } from '../lib/state.ts';
 import { fill, splitFiles, template } from '../lib/text.ts';
 import { remoteFile } from '../lib/worktree.ts';
+import { skipsOnline } from './online.ts';
 
 export const NOTES_FILES = ['github-release.md', 'site-release.mdx', 'announcements.md'];
 
@@ -34,11 +35,12 @@ export const bomVersion = (ctx: Ctx): { version: string; needsRelease: boolean }
 export const bomOnCentral = async (version: string): Promise<boolean> =>
   (await fetch(`https://repo1.maven.org/maven2/tech/jhipster/jhipster-framework/${version}/jhipster-framework-${version}.pom`, { method: 'HEAD' })).ok;
 
-const clones = (needsBom: boolean): Clone[] => [
+const clones = (needsBom: boolean, online: boolean): Clone[] => [
   { repo: 'jhipster.github.io' },
   { repo: 'documentation-archive', upstream: true },
   { repo: 'jhipster-automated-samples' },
   ...(needsBom ? [{ repo: 'jhipster-bom', upstream: true }] : []),
+  ...(online ? [{ repo: 'jhipster-online' }] : []),
 ];
 
 /** Checks everything that's failed a release before: tokens, keys, logins and a clean checkout. */
@@ -46,13 +48,13 @@ export const preflight = async (ctx: Ctx, opts: { central: boolean }): Promise<v
   const os = detectOs();
   // Switch to the Java the release needs, like `sdk use java`, so a machine set to another version still works.
   const wantedJava = readRecommendedJava(remoteFile(ctx, GENERATOR_CONSTANTS));
-  let java = currentJava();
+  let java = currentJava(wantedJava);
   if (java === undefined || major(java) !== wantedJava) {
     const home = findJdk(wantedJava);
     if (home) {
       useJdk(home);
-      console.log(`Using Java ${currentJava()} from ${home}, since the release needs Java ${wantedJava}${java ? ` and java is ${java}` : ''}.`);
-      java = currentJava();
+      console.log(`Using Java ${currentJava(wantedJava)} from ${home}, since the release needs Java ${wantedJava}${java ? ` and java is ${java}` : ''}.`);
+      java = currentJava(wantedJava);
     }
   }
   const checks: Check[] = [
@@ -62,7 +64,7 @@ export const preflight = async (ctx: Ctx, opts: { central: boolean }): Promise<v
     checkUpstream(read('git', ['remote', '-v'], { cwd: ctx.generatorDir })),
     checkUnpushed(ctx.branch, ctx.remote, unpushedCommits(ctx.generatorDir, ctx.remote, ctx.branch, ctx.tag)),
     checkExecutable(ctx.generatorDir),
-    checkClones(ctx.githubFolder, clones(opts.central)),
+    checkClones(ctx.githubFolder, clones(opts.central, !skipsOnline(ctx))),
     ...checkGitHub(),
     checkNpm(ctx.options.publish, ctx.branch),
   ];

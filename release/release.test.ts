@@ -10,7 +10,7 @@ import type { Ctx } from './lib/context.ts';
 process.env.JHIPSTER_RELEASE_STATE_DIR = mkdtempSync(join(tmpdir(), 'release-state-'));
 process.env.JHIPSTER_RELEASE_DIR = mkdtempSync(join(tmpdir(), 'release-dir-'));
 
-const { compareVersions, distTagFor, isPrerelease, nextVersion, parseVersion } = await import('./lib/version.ts');
+const { compareVersions, distTagFor, isLatest, isPrerelease, nextVersion, parseVersion } = await import('./lib/version.ts');
 const { dropUnfilled, fill, linkProblem, placeholdersLeft, sections, splitFiles, xLength, graphemes, composeUrls } = await import('./lib/text.ts');
 const { readBomBuild, readDependenciesVersion, setBomBuild, setDependenciesVersion } = await import('./lib/constants.ts');
 const { checkCentral, checkGpgOutput, checkNpmAccess, readServer } = await import('./lib/credentials.ts');
@@ -20,9 +20,9 @@ const { onlyApps, removeSamples, sampleApps, unsavedSamples, untaggedApps, markS
 const { postOn, previewResult, waitForPreview } = await import('./lib/site.ts');
 const { lockState, statePath, loadState, saveState, recordLinks, postedLinks, stateDir, writeAtomically } = await import('./lib/state.ts');
 const { probes, verify } = await import('./steps/verify.ts');
-const { checkJava, compareJavaVersions, findJdk, parseJavaVersion } = await import('./lib/java.ts');
+const { checkJava, compareJavaVersions, currentJava, findJdk, parseJavaVersion } = await import('./lib/java.ts');
 const { readReactJhipster, readRecommendedJava, setReactJhipster } = await import('./lib/constants.ts');
-const { nextOnlineVersion, readPackageVersion, setBaseImage, setPackageVersion, setPomVersion, usesImage } = await import('./steps/online.ts');
+const { nextOnlineVersion, onlineSteps, readPackageVersion, setBaseImage, setPackageVersion, setPomVersion, skipsOnline, usesImage } = await import('./steps/online.ts');
 const { lengthProblems } = await import('./steps/announce.ts');
 const { clipboardCommand, detectOs, findOnPath, openCommand, unsupported } = await import('./lib/platform.ts');
 const { checkClones, checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } = await import('./lib/workspace.ts');
@@ -31,8 +31,9 @@ const { formatTime, postProgress, progressLinks, progressSections, releaseTimeZo
 const { voteSteps } = await import('./steps/vote.ts');
 const { milestoneSteps } = await import('./steps/milestone.ts');
 const { announceSteps } = await import('./steps/announce.ts');
-const { backgroundTasks, optionArgs, releaseSteps } = await import('./steps/release.ts');
+const { backgroundTasks, checkBom, optionArgs, pushBom, releasePrVersion, releaseSteps } = await import('./steps/release.ts');
 const { runSteps } = await import('./lib/context.ts');
+const { isIn, onTopOf } = await import('./lib/worktree.ts');
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv, stdio: 'pipe' });
@@ -66,6 +67,11 @@ describe('versions', () => {
     assert.equal(distTagFor('9.5.1', '9.5.1'), 'latest');
     assert.equal(distTagFor('9.5.2', '10.0.0'), undefined);
     assert.equal(distTagFor('9.5.2', undefined), undefined, "npm's latest couldn't be read");
+  });
+  it("doesn't label a beta or an older version Latest", () => {
+    assert.equal(isLatest('9.5.1', ['9.5.0', 'untagged-b1ae']), true);
+    assert.equal(isLatest('10.0.0-beta.1', ['9.5.0']), false);
+    assert.equal(isLatest('9.5.1', ['10.0.0', '9.5.0']), false);
   });
   it('names the next milestone', () => {
     assert.equal(nextVersion('10.0.0-beta.0'), '10.0.0-beta.1');
@@ -266,7 +272,20 @@ describe('Java', () => {
   it('needs the Java version generator-jhipster recommends', () => {
     assert.equal(checkJava('21.0.13.1', '21').ok, true);
     assert.match(checkJava('17.0.17', '21').message, /17\.0\.17 is installed, but the release needs Java 21/);
-    assert.match(checkJava(undefined, '21').message, /java isn't on your PATH/);
+    assert.match(checkJava(undefined, '21').message, /java doesn't run from your PATH or JAVA_HOME/);
+  });
+  it("checks JAVA_HOME's too, since mvnw uses it", () => {
+    const saved = process.env.JAVA_HOME;
+    const read = (java: string): string => (java === 'java' ? '21.0.13' : '17.0.17');
+    try {
+      process.env.JAVA_HOME = '/jdk-17';
+      assert.equal(currentJava('21', read), '17.0.17');
+      assert.equal(currentJava('17', read), '21.0.13');
+      delete process.env.JAVA_HOME;
+      assert.equal(currentJava('21', read), '21.0.13');
+    } finally {
+      if (saved !== undefined) process.env.JAVA_HOME = saved;
+    }
   });
   it('switches to the newest Temurin of that version installed with SDKMAN', () => {
     const sdkman = mkdtempSync(join(tmpdir(), 'sdkman-'));
@@ -309,8 +328,17 @@ describe('JHipster Online', () => {
     assert.equal(setPomVersion(pom, '2.45.0'), pom.replace('2.44.0', '2.45.0'));
     assert.throws(() => setBaseImage('FROM node:24\n', '9.5.0'), /Couldn't find the FROM jhipster\/jhipster line/);
   });
-  it('leaves JHipster Online out of the comment for pre-releases', () => {
-    const body = (prerelease: boolean): string => renderProgress({ version: '1.2.3', sections: progressSections, done: {}, active: [], prerelease, now: new Date() });
+  it('leaves it alone for pre-releases, older major versions and when you skip it', () => {
+    const skips = (distTag: string, state = {}, prerelease = false): boolean => skipsOnline({ prerelease, options: {}, state: { done: {}, distTag, ...state } } as unknown as Ctx);
+    assert.equal(skips('latest'), false);
+    assert.equal(skips('v9-lts'), true);
+    assert.equal(skips('beta', {}, true), true);
+    assert.equal(skips('latest', { onlineSkipped: true }), true);
+    const ctx = { version: '9.5.1', tag: 'v9.5.1', prerelease: false, options: { distTag: 'v9-lts' }, state: { done: {} } } as unknown as Ctx;
+    assert.ok(!probes(ctx).some(probe => probe.id === 'online'));
+  });
+  it('leaves JHipster Online out of the comment when the release does', () => {
+    const body = (skipOnline: boolean): string => renderProgress({ version: '1.2.3', sections: progressSections, done: {}, active: [], skipOnline, now: new Date() });
     assert.match(body(false), /JHipster Online released/);
     assert.doesNotMatch(body(true), /JHipster Online/);
   });
@@ -339,6 +367,106 @@ describe('approving the tag', () => {
     git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'another try');
     git(dir, 'tag', '--force', 'v1.0.0');
     assert.equal(await prepare.done!(ctx), false, 'the approval is for one commit');
+  });
+});
+
+/** A generator-jhipster clone with the files a release changes, and a context for the steps. */
+const generator = (bom: string, force: boolean, react?: string) => {
+  const dir = gitRepo('generator-jhipster');
+  const files = (version: string, build: boolean, dependency?: string): void => {
+    for (const folder of ['generators/react/resources', '.blueprint/github-build-matrix/support']) mkdirSync(join(dir, folder), { recursive: true });
+    writeFileSync(join(dir, 'generators/generator-constants.ts'), `export const JHIPSTER_DEPENDENCIES_VERSION = '${version}';\n`);
+    writeFileSync(join(dir, '.blueprint/github-build-matrix/support/integration-test-constants.ts'), `const FORCE_BUILD_JHIPSTER_BOM = ${build};\nexport const JHIPSTER_BOM_BRANCH = 'main';\n`);
+    writeFileSync(join(dir, 'generators/react/resources/package.json'), JSON.stringify({ dependencies: dependency ? { 'react-jhipster': dependency } : {} }, null, 2));
+  };
+  const commit = (message: string, ...args: Parameters<typeof files>): void => {
+    files(...args);
+    git(dir, 'add', '.');
+    git(dir, 'commit', '--quiet', '--message', message);
+  };
+  commit('files', bom, force, react);
+  git(dir, 'push', '--quiet', 'upstream', 'main');
+  const ctx = { version: '2.0.0', tag: 'v2.0.0', branch: 'main', remote: 'upstream', generatorDir: dir, prerelease: false, options: {}, state: { done: {} } } as unknown as Ctx;
+  return { dir, ctx, commit };
+};
+/** Commits something to the bare repository next to a clone, as if someone merged a PR. */
+const mergeElsewhere = (dir: string): void => {
+  const other = join(dir, '..', 'other');
+  git(join(dir, '..'), 'clone', '--quiet', 'remote.git', other);
+  writeFileSync(join(other, 'other.txt'), '');
+  git(other, 'add', '.');
+  git(other, 'commit', '--quiet', '--message', 'someone else');
+  git(other, 'push', '--quiet');
+};
+const step = (id: string) => [...releaseSteps, ...onlineSteps].find(s => s.id === id)!;
+
+describe('release commits', () => {
+  it("doesn't take the last release's prepare commit on an old local branch for this one's", async () => {
+    const { dir, ctx, commit } = generator('1.0.0', false);
+    commit('Prepare for next release', '2.0.0-SNAPSHOT', true);
+    git(dir, 'push', '--quiet', 'upstream', 'main');
+    git(dir, 'reset', '--quiet', '--hard', 'HEAD~1');
+    assert.equal(await step('prepare-commit').done!(ctx), false);
+    git(dir, 'merge', '--quiet', 'upstream/main');
+    commit('Prepare for 2.0.0 release', '2.0.0', false);
+    assert.equal(await step('prepare-commit').done!(ctx), true);
+  });
+  it('works with and without react-jhipster', async () => {
+    assert.equal(readReactJhipster('{ "dependencies": {} }'), undefined);
+    assert.equal(await step('prepare-commit').done!(generator('2.0.0', false).ctx), true);
+    assert.equal(await step('prepare-commit').done!(generator('2.0.0', false, '1.1.0').ctx), true);
+    const pending = generator('2.0.0', false, '1.1.0').ctx;
+    pending.state.reactJhipsterVersion = '1.2.0';
+    assert.equal(await step('prepare-commit').done!(pending), false);
+    assert.equal(releasePrVersion('chore(main): release 1.2.0'), '1.2.0');
+  });
+  it("refuses a tag whose jhipster-bom isn't on Maven Central", async () => {
+    const { dir, ctx, commit } = generator('2.0.0-SNAPSHOT', true);
+    git(dir, 'tag', 'v2.0.0');
+    await assert.rejects(checkBom(ctx, async () => true), /uses jhipster-bom 2\.0\.0-SNAPSHOT, which isn't on Maven Central/);
+    commit('Prepare for 2.0.0 release', '2.0.0', false);
+    git(dir, 'tag', '--force', 'v2.0.0');
+    await assert.rejects(checkBom(ctx, async () => false), /uses jhipster-bom 2\.0\.0, which/);
+    await checkBom(ctx, async () => true);
+  });
+  it('pushes the release when someone merged to the branch while npm was publishing', async () => {
+    const { dir, ctx, commit } = generator('2.0.0-SNAPSHOT', true);
+    commit('Release v2.0.0', '2.0.0', false);
+    git(dir, 'tag', 'v2.0.0');
+    mergeElsewhere(dir);
+    // The branch still builds from source, but the release isn't on it yet.
+    assert.equal(await step('next-release').done!(ctx), false);
+    assert.equal(await step('push-branch').done!(ctx), false);
+    git(dir, 'checkout', '--quiet', '-b', 'something-else', 'HEAD~1');
+    await step('push-branch').run(ctx);
+    assert.equal(ctx.state.releasePr, undefined);
+    assert.equal(await step('push-branch').done!(ctx), true);
+    assert.ok(isIn(dir, 'v2.0.0', 'upstream/main'));
+    assert.match(git(dir, 'show', 'upstream/main:other.txt').toString(), /^$/);
+    assert.equal(await step('next-release').done!(ctx), false, 'now it uses the released bom');
+    assert.equal(onTopOf(dir, 'upstream/main', 'upstream/main'), git(dir, 'rev-parse', 'upstream/main').toString().trim());
+  });
+  it("stops before the next version when the release PR hasn't merged", async () => {
+    const { dir, ctx, commit } = generator('2.0.0-SNAPSHOT', true);
+    commit('Release v2.0.0', '2.0.0', false);
+    git(dir, 'tag', 'v2.0.0');
+    ctx.state.releasePr = 7;
+    await assert.rejects(async () => step('next-release').run(ctx), /pull\/7 is merged/);
+  });
+  it("pushes jhipster-bom's tag and main after a deploy whose push failed", () => {
+    const dir = gitRepo('jhipster-bom');
+    const ctx = { githubFolder: join(dir, '..') } as unknown as Ctx;
+    assert.throws(() => pushBom(ctx, '1.0.0'), /doesn't have its tag/);
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Release 1.0.0');
+    git(dir, 'tag', '1.0.0');
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Change version for development');
+    git(dir, 'checkout', '--quiet', '1.0.0');
+    mergeElsewhere(dir);
+    git(dir, 'fetch', '--quiet', 'upstream');
+    pushBom(ctx, '1.0.0');
+    git(dir, 'fetch', '--quiet', 'upstream');
+    assert.ok(isIn(dir, '1.0.0', 'upstream/main') && isIn(dir, 'main', 'upstream/main'));
+    assert.match(git(dir, 'ls-remote', '--tags', 'upstream').toString(), /refs\/tags\/1\.0\.0/);
   });
 });
 

@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
 import type { Ctx } from './context.ts';
@@ -27,26 +28,46 @@ export type Repo = { dir: string; remote: string; slug: string };
 
 const generator = (ctx: Ctx): Repo => ({ dir: ctx.generatorDir, remote: ctx.remote, slug: REPO });
 
+/** Whether a commit is in a branch's history. */
+export const isIn = (dir: string, commit: string, branch: string): boolean => tryRead('git', ['merge-base', '--is-ancestor', commit, branch], { cwd: dir }) !== undefined;
+
+/**
+ * The commit to push so that `commit` ends up in `branch`, like upstream/main: the commit itself, or a merge of it with
+ * the branch when others have pushed there since. It merges in a temporary worktree, and never rewrites the commit, since
+ * it's already tagged.
+ */
+export const onTopOf = (dir: string, branch: string, commit: string): string => {
+  if (isIn(dir, branch, commit)) return read('git', ['rev-parse', `${commit}^{commit}`], { cwd: dir });
+  const worktree = join(mkdtempSync(join(tmpdir(), 'jhipster-release-merge-')), basename(dir));
+  read('git', ['worktree', 'add', '--quiet', '--detach', worktree, `${commit}^{commit}`], { cwd: dir });
+  try {
+    read('git', ['merge', '--quiet', '--no-verify', '--message', `Merge ${branch}`, branch], { cwd: worktree });
+    return read('git', ['rev-parse', 'HEAD'], { cwd: worktree });
+  } finally {
+    tryRead('git', ['worktree', 'remove', '--force', worktree], { cwd: dir });
+  }
+};
+
 /** What a push produced: the commit on the branch, or the PR opened when the branch refused it. */
 export type Pushed = { commit?: string; pr?: number };
 
 /**
- * Pushes HEAD straight to the branch. If the branch refuses it, for example once it only takes PRs, pushes HEAD to
- * release-<version>-<name> instead and opens a PR with auto-merge. merge keeps HEAD's commit, which the release tag needs.
+ * Pushes a commit, HEAD by default, straight to the branch. If the branch refuses it, for example once it only takes PRs,
+ * pushes it to release-<version>-<name> instead and opens a PR with auto-merge. merge keeps the commit, which the release tag needs.
  */
 export const pushOrOpenPr = (
   ctx: Ctx,
-  { dir, base, name, title, body, merge = 'squash' }: { dir: string; base: string; name: string; title: string; body: string; merge?: 'squash' | 'merge' },
+  { dir, commit = 'HEAD', base, name, title, body, merge = 'squash' }: { dir: string; commit?: string; base: string; name: string; title: string; body: string; merge?: 'squash' | 'merge' },
   repo: Repo = generator(ctx),
 ): Pushed => {
   try {
-    exec('git', ['push', '--quiet', repo.remote, `HEAD:refs/heads/${base}`], { cwd: dir });
-    return { commit: isDryRun() ? undefined : read('git', ['rev-parse', 'HEAD'], { cwd: dir }) };
+    exec('git', ['push', '--quiet', repo.remote, `${commit}:refs/heads/${base}`], { cwd: dir });
+    return { commit: isDryRun() ? undefined : read('git', ['rev-parse', commit], { cwd: dir }) };
   } catch (error) {
     console.log(`  ${base} refused the push, so opening a PR instead: ${(error as Error).message.split('\n')[0]}`);
   }
   const branch = `release-${ctx.version}-${name}`;
-  exec('git', ['push', '--quiet', '--force', repo.remote, `HEAD:refs/heads/${branch}`], { cwd: dir });
+  exec('git', ['push', '--quiet', '--force', repo.remote, `${commit}:refs/heads/${branch}`], { cwd: dir });
   // A rerun after a failure finds the PR from the last try, and `gh pr create` refuses to open a second one.
   const existing = read('gh', ['pr', 'list', '--repo', repo.slug, '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url']);
   const url = existing || exec('gh', ['pr', 'create', '--repo', repo.slug, '--base', base, '--head', branch, '--title', title, '--body', body]);

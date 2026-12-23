@@ -44,10 +44,7 @@ export const readRecommendedJava = (text: string): string => {
   return match[1];
 };
 
-export const readReactJhipster = (text: string): string => {
-  const match = /"react-jhipster": "([^"]+)"/.exec(text);
-  if (!match) throw new Error(`Couldn't find react-jhipster in ${REACT_PACKAGE}.`);
-  return match[1];
-};
+/** Undefined when generated React apps don't use react-jhipster, as on main since #36745. */
+export const readReactJhipster = (text: string): string | undefined => /"react-jhipster": "([^"]+)"/.exec(text)?.[1];
 
 export const setReactJhipster = (text: string, value: string): string => replaceOnce(text, /"react-jhipster": "[^"]+"/, `"react-jhipster": "${value}"`, 'react-jhipster');
