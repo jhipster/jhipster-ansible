@@ -12,7 +12,7 @@
     dest: "{{ github_folder }}/{{ clone_fork_repository }}"
     clone: true
     accept_hostkey: true
-    update: true
+    update: false # the rebase below updates an existing clone, without resetting your commits
 
 - name: Add the upstream remote for {{ clone_fork_repository }} # noqa: command-instead-of-module
   ansible.builtin.command: git remote add upstream {{ github_baseurl }}{{ clone_fork_upstream }}/{{ clone_fork_repository }}.git
@@ -33,7 +33,7 @@
 
 # A rebase can fail on local changes. That shouldn't stop the other repositories from being cloned, so it's reported instead.
 - name: Fetch upstream and rebase {{ clone_fork_branch }} # noqa: command-instead-of-module
-  ansible.builtin.shell: git checkout {{ clone_fork_branch | quote }} && git fetch upstream && git rebase upstream/{{ clone_fork_branch | quote }}
+  ansible.builtin.shell: git fetch upstream && git -c checkout.defaultRemote=origin switch {{ clone_fork_branch | quote }} && git rebase upstream/{{ clone_fork_branch | quote }}
   args:
     chdir: "{{ github_folder }}/{{ clone_fork_repository }}"
   register: clone_fork_rebase
