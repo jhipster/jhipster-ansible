@@ -659,7 +659,7 @@ describe('progress comment', () => {
     assert.doesNotMatch(render({ site: 'x' }), /Last updated/);
   });
   it('has an item for every final check', () => {
-    const ctx = { version: '1.2.3', tag: 'v1.2.3', prerelease: false, options: { publish: 'local', distTag: 'latest' }, state: { done: {}, onlineVersion: '2.45.0' } } as unknown as Parameters<typeof probes>[0];
+    const ctx = { version: '1.2.3', tag: 'v1.2.3', prerelease: false, options: { publish: 'local', distTag: 'latest' }, state: { done: {} } } as unknown as Parameters<typeof probes>[0];
     const items = new Set(progressSections.flatMap(section => section.items.flatMap(item => (item.live ? [item.live] : []))));
     assert.deepEqual(probes(ctx).map(probe => probe.id).sort(), [...items].sort());
   });

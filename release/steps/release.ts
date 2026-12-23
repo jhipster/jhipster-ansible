@@ -16,7 +16,7 @@ import {
 } from '../lib/constants.ts';
 import { type Ctx, type Options, type Step, markDone } from '../lib/context.ts';
 import { Stopped, ask, confirm, gate } from '../lib/gate.ts';
-import { REPO, type Item, type Milestone, type WorkflowRun, checkProblems, checkRuns, dispatchedRun, findMilestone, findRelease, findReleaseIssue, ghGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
+import { REPO, type Item, type Milestone, type WorkflowRun, checkProblems, checkRuns, dispatchedRun, findMilestone, findRelease, findReleaseIssue, ghGet, ghTryGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
 import { localDate, log } from '../lib/log.ts';
 import { exec, execInteractive, execToLog, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { markSamples, onlyApps, readSampleScript, removeSamples, sampleApps, samplesFolder, unsavedMessage, unsavedSamples, untaggedApps } from '../lib/samples.ts';
@@ -127,12 +127,9 @@ const commitPreparation = (ctx: Ctx): void => {
 
 const bomDir = (ctx: Ctx): string => join(ctx.githubFolder, 'jhipster-bom');
 
-/** Whether jhipster-bom's tag and the commits after it are on GitHub. The playbook pushes them after deploying, so that can fail on its own. */
-const bomPushed = (ctx: Ctx, version: string): boolean => {
-  const dir = bomDir(ctx);
-  read('git', ['fetch', '--quiet', 'upstream', 'main'], { cwd: dir });
-  return tryRead('git', ['ls-remote', '--exit-code', '--tags', 'upstream', `refs/tags/${version}`], { cwd: dir }) !== undefined && isIn(dir, version, 'upstream/main');
-};
+/** Whether jhipster-bom's tag is in main on GitHub. The playbook pushes both after deploying, so that can fail on its own. GitHub knows even if someone else released it. */
+export const bomPushed = (version: string): boolean =>
+  ['ahead', 'identical'].includes(ghTryGet<{ status: string }>(`repos/${BOM}/compare/${version}...main`)?.status ?? '');
 
 /** Pushes jhipster-bom's tag and main after a deploy whose push failed. */
 export const pushBom = (ctx: Ctx, version: string): void => {
@@ -412,7 +409,7 @@ export const releaseSteps: Step[] = [
   {
     id: 'bom',
     title: 'Release jhipster-bom',
-    done: async ctx => !bomVersion(ctx).needsRelease || ((await bomOnCentral(bomVersion(ctx).version)) && bomPushed(ctx, bomVersion(ctx).version)),
+    done: async ctx => !bomVersion(ctx).needsRelease || ((await bomOnCentral(bomVersion(ctx).version)) && bomPushed(bomVersion(ctx).version)),
     run: async ctx => {
       const { version } = bomVersion(ctx);
       if (await bomOnCentral(version)) {

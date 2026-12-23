@@ -6,7 +6,7 @@ import { log } from '../lib/log.ts';
 import { untaggedApps } from '../lib/samples.ts';
 import { tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
-import { liveOnlineVersion, skipsOnline } from './online.ts';
+import { liveOnlineVersion, onlineVersionOf, skipsOnline } from './online.ts';
 import { distTag, siteUrl } from './release.ts';
 
 /** A check that something is live. id names it in the progress comment, whose item stays pending until it passes. */
@@ -57,7 +57,10 @@ export const probes = (ctx: Ctx): Probe[] => [
     check: () => !ctx.state.nextReleasePr || tryRead('gh', ['pr', 'view', String(ctx.state.nextReleasePr), '--repo', REPO, '--json', 'state', '--jq', '.state']) === 'MERGED',
   }]),
   // JHipster Online's deploy runs when its release is published, and takes a few minutes.
-  ...(skipsOnline(ctx) || !ctx.state.onlineVersion ? [] : [{ name: 'start.jhipster.tech', id: 'online', check: async () => (await liveOnlineVersion()) === ctx.state.onlineVersion }]),
+  ...(skipsOnline(ctx) ? [] : [{ name: 'start.jhipster.tech', id: 'online', check: async () => {
+    const expected = onlineVersionOf(ctx);
+    return expected !== undefined && (await liveOnlineVersion()) === expected;
+  } }]),
 ];
 
 /**

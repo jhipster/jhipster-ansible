@@ -68,6 +68,13 @@ export const imageOnDockerHub = async (version: string): Promise<boolean> => {
   }
 };
 
+/** JHipster Online's version for this release: the one it published, or main's if that generates apps with this version. */
+export const onlineVersionOf = (ctx: Ctx): string | undefined => {
+  if (ctx.state.onlineVersion) return ctx.state.onlineVersion;
+  const repo = onlineRepo(ctx);
+  return usesImage(mainFile(repo, 'Dockerfile'), ctx.version) ? readPackageVersion(mainFile(repo, 'package.json')) : undefined;
+};
+
 /** The version start.jhipster.tech is running. */
 export const liveOnlineVersion = async (): Promise<string | undefined> => {
   try {

@@ -116,6 +116,12 @@ const reportProgress = (ctx: Ctx): (() => void) => {
   };
 };
 
+const startReporting = (ctx: Ctx): void => {
+  ctx.report = reportProgress(ctx);
+  // Catches up when the last run's updates failed.
+  if (ctx.state.progressComment) ctx.report();
+};
+
 const status = async (ctx: Ctx): Promise<void> => {
   const line = (id: string, title: string): string => `  ${ctx.state.done[id] ? '✔' : '·'} ${title}`;
   console.log(`JHipster ${ctx.version} from ${ctx.branch} (previous: ${ctx.previousTag}, ${ctx.previousDate})`);
@@ -143,10 +149,10 @@ const main = async (): Promise<void> => {
     case 'status':
       return status(ctx);
     case 'milestone':
-      ctx.report = reportProgress(ctx);
+      startReporting(ctx);
       return runSteps(ctx, milestoneSteps);
     case 'verify':
-      if (ctx.state.progressComment) ctx.report = reportProgress(ctx);
+      if (ctx.state.progressComment) startReporting(ctx);
       return verifyLive(ctx);
     case 'task': {
       // A background task started by the release run; the parent records it as done.
@@ -160,9 +166,7 @@ const main = async (): Promise<void> => {
     default:
       throw new Error(`Unknown command ${command}.\n\n${usage}`);
   }
-  ctx.report = reportProgress(ctx);
-  // Catches up when the last run's updates failed.
-  if (ctx.state.progressComment) ctx.report();
+  startReporting(ctx);
   const bom = bomVersion(ctx);
   await preflight(ctx, { central: bom.needsRelease && !(await bomOnCentral(bom.version)) });
   await runSteps(ctx, voteSteps);
