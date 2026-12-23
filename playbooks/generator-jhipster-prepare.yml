@@ -1,16 +1,19 @@
 ---
-- hosts: localhost
+- name: Prepare a generator-jhipster release
+  hosts: localhost
+  vars:
+    github_repository: generator-jhipster
   roles:
-    - { role: generator-jhipster-prepare, github_repository: 'generator-jhipster' }
+    - role: generator_jhipster_prepare
   vars_prompt:
     - name: github_folder
-      prompt: 'In which folder is the project ?'
-      default: '~/projects/jhipster/'
-      private: no
+      prompt: "In which folder is the project?"
+      default: "~/projects/jhipster/"
+      private: false
     - name: branch
-      prompt: 'Which branch do you release from ? (main, or a maintenance branch like v9.x_maintenance)'
-      default: 'main'
-      private: no
+      prompt: "Which branch do you release from? (main, or a maintenance branch like v9.x_maintenance)"
+      default: "main"
+      private: false
     - name: release_type
-      prompt: 'What type of release do you want ? (patch / minor / major)'
-      private: no
+      prompt: "What type of release do you want? (patch / minor / major)"
+      private: false

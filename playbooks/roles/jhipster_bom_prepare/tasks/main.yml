@@ -1,0 +1,67 @@
+---
+# update GitHub project
+- name: "Local: git checkout main" # noqa: command-instead-of-module
+  ansible.builtin.command: git checkout main
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: "Local: git fetch upstream" # noqa: command-instead-of-module
+  ansible.builtin.command: git fetch upstream
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# This comes before the rebase, which would rewrite the tagged release commit when upstream/main has moved.
+- name: Check that this version isn't tagged yet {{ release_version }} # noqa: command-instead-of-module
+  ansible.builtin.shell: >-
+    ! git rev-parse -q --verify refs/tags/{{ release_version | quote }} >/dev/null ||
+    { echo '{{ release_version }} is already tagged. If only the deploy failed, run jhipster-bom-release.yml.
+    If this playbook failed before its last step, start over:
+    git reset --hard {{ release_version }}~1, git tag -d {{ release_version }}, then run it again.' >&2; exit 1; }
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: false
+
+- name: "Local: git rebase upstream/main" # noqa: command-instead-of-module
+  ansible.builtin.command: git rebase upstream/main
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Change version to {{ release_version }}
+  ansible.builtin.command: ./jhipster-version.sh {{ release_version }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Clean install
+  ansible.builtin.command: ./mvnw clean install -Dgpg.skip
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Commit Release {{ release_version }} # noqa: command-instead-of-module
+  ansible.builtin.shell: git add . && git commit -m 'Release {{ release_version }}'
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Create jhipster tag {{ release_version }} # noqa: command-instead-of-module
+  ansible.builtin.command: git tag -a {{ release_version }} -m 'Release {{ release_version }}'
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Change version for development
+- name: Change version to {{ next_version }}
+  ansible.builtin.command: ./jhipster-version.sh {{ next_version }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Commit Release {{ next_version }} # noqa: command-instead-of-module
+  ansible.builtin.shell: git add . && git commit -m 'Change version for development {{ next_version }}'
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true

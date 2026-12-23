@@ -1,12 +1,15 @@
 ---
-- hosts: localhost
+- name: Prepare a react-jhipster release
+  hosts: localhost
+  vars:
+    github_repository: react-jhipster
   roles:
-    - { role: react-jhipster-prepare, github_repository: 'react-jhipster' }
+    - role: react_jhipster_prepare
   vars_prompt:
     - name: github_folder
-      prompt: 'In which folder is the project **react-jhipster** ?'
-      default: '~/projects/jhipster/'
-      private: no
+      prompt: "In which folder is the project **react-jhipster**?"
+      default: "~/projects/jhipster/"
+      private: false
     - name: release_type
-      prompt: 'What type of release do you want ? (patch / minor / major)'
-      private: no
+      prompt: "What type of release do you want? (patch / minor / major)"
+      private: false

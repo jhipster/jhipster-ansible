@@ -1,0 +1,48 @@
+---
+# update GitHub project
+
+- name: "Local: git checkout main" # noqa: command-instead-of-module
+  ansible.builtin.command: git checkout main
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: "Local: git fetch upstream" # noqa: command-instead-of-module
+  ansible.builtin.command: git fetch upstream
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: "Local: git rebase upstream/main" # noqa: command-instead-of-module
+  ansible.builtin.command: git rebase upstream/main
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Install node_modules
+
+- name: Install node_modules
+  ansible.builtin.command: npm ci
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Prepare the release
+
+- name: Npm run build
+  ansible.builtin.command: npm run build
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Release {{ release_type }}
+  ansible.builtin.command: npm version {{ release_type }} -a -m 'Release v%s'
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Run test
+  ansible.builtin.command: npm test
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true

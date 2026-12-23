@@ -1,0 +1,24 @@
+---
+# Launch the release
+
+- name: "NPM: publish"
+  ansible.builtin.command: npm publish --otp {{ npm_otp }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Push tag
+
+- name: "GitHub: push tags" # noqa: command-instead-of-module
+  ansible.builtin.command: git push upstream --tags
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Push to main
+
+- name: "GitHub: push to main" # noqa: command-instead-of-module
+  ansible.builtin.shell: git checkout main && git push upstream main
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true

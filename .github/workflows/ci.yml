@@ -23,22 +23,29 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Installs the pnpm version in package.json's packageManager.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
       - run: node release/release.ts --help
 
   playbooks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: pipx install ansible-core==2.22.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # The versions are in pyproject.toml and uv.lock, where Dependabot can update them.
+      - name: Install Ansible
+        run: uv sync --locked
       - name: Syntax-check the playbooks
         run: |
           for playbook in playbooks/*.yml; do
-            ansible-playbook --syntax-check "$playbook"
+            uv run ansible-playbook --syntax-check "$playbook"
           done
+      - name: Lint the playbooks
+        run: uv run ansible-lint

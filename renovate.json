@@ -1,0 +1,15 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependabot updates everything else. Renovate only updates the pnpm version in package.json's packageManager, which Dependabot can't (dependabot/dependabot-core#4830).",
+  "extends": ["config:recommended", ":disableDependencyDashboard"],
+  "enabledManagers": ["npm"],
+  "minimumReleaseAge": "2 days",
+  "internalChecksFilter": "strict",
+  "packageRules": [
+    {
+      "description": "Leave the devDependencies to Dependabot.",
+      "matchDepTypes": ["!packageManager"],
+      "enabled": false
+    }
+  ]
+}

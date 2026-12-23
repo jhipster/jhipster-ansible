@@ -1,12 +1,15 @@
 ---
-- hosts: localhost
+- name: Release react-jhipster
+  hosts: localhost
+  vars:
+    github_repository: react-jhipster
   roles:
-    - { role: react-jhipster-release, github_repository: 'react-jhipster' }
+    - role: react_jhipster_release
   vars_prompt:
     - name: github_folder
-      prompt: 'In which folder is the project **react-jhipster** ?'
-      default: '~/projects/jhipster/'
-      private: no
+      prompt: "In which folder is the project **react-jhipster**?"
+      default: "~/projects/jhipster/"
+      private: false
     - name: npm_otp
-      prompt: 'Enter one-time password from your authenticator app'
-      private: no
+      prompt: "Enter one-time password from your authenticator app"
+      private: false

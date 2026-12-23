@@ -1,0 +1,24 @@
+---
+# Update with upstream
+# A maintenance branch may not exist locally yet: create it from upstream's.
+- name: Fetch upstream and rebase {{ branch }} # noqa: command-instead-of-module
+  ansible.builtin.shell: >-
+    git fetch upstream &&
+    (git checkout {{ branch | quote }} || git checkout -b {{ branch | quote }} --track upstream/{{ branch | quote }}) &&
+    git rebase upstream/{{ branch | quote }}
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+# Release
+- name: Install node_modules
+  ansible.builtin.command: npm ci
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true
+
+- name: Release {{ release_type }}
+  ansible.builtin.command: npm version {{ release_type }} -a -m 'Release v%s'
+  args:
+    chdir: "{{ github_folder }}/{{ github_repository }}"
+  changed_when: true

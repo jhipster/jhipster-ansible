@@ -1,9 +1,10 @@
 ---
-- hosts: localhost
+- name: Release the documentation archive
+  hosts: localhost
   roles:
-    - { role: documentation-archive-release }
+    - role: documentation_archive_release
   vars_prompt:
     - name: github_folder
-      prompt: 'In which folder is the project ?'
-      default: '~/projects/jhipster/'
-      private: no
+      prompt: "In which folder is the project?"
+      default: "~/projects/jhipster/"
+      private: false

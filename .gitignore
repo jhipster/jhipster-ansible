@@ -1,3 +1,4 @@
-playbooks/roles/documentation-archive-prepare/docker/tmp
+playbooks/roles/documentation_archive_prepare/docker/tmp
 /.idea/
 /node_modules/
+/.venv/

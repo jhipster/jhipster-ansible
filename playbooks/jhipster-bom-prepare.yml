@@ -1,15 +1,18 @@
 ---
-- hosts: localhost
+- name: Prepare a jhipster-bom release
+  hosts: localhost
+  vars:
+    github_repository: jhipster-bom
   roles:
-    - { role: jhipster-bom-prepare, github_repository: 'jhipster-bom' }
+    - role: jhipster_bom_prepare
   vars_prompt:
     - name: github_folder
-      prompt: 'In which folder is the project ?'
-      default: '~/projects/jhipster/'
-      private: no
+      prompt: "In which folder is the project?"
+      default: "~/projects/jhipster/"
+      private: false
     - name: release_version
-      prompt: 'Choose your release version (ex: X.Y.Z, without v)'
-      private: no
+      prompt: "Choose your release version (ex: X.Y.Z, without v)"
+      private: false
     - name: next_version
-      prompt: 'Choose your next version (ex: X.Y.Z-SNAPSHOT)'
-      private: no
+      prompt: "Choose your next version (ex: X.Y.Z-SNAPSHOT)"
+      private: false

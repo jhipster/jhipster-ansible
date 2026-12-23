@@ -1,0 +1,6 @@
+---
+- name: Push # noqa: command-instead-of-module
+  ansible.builtin.command: git push upstream gh-pages
+  args:
+    chdir: "{{ github_folder }}/documentation-archive"
+  changed_when: true

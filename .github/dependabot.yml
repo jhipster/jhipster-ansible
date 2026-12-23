@@ -5,3 +5,26 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+  # Keeps the Ansible versions in pyproject.toml and uv.lock, which CI uses, up to date.
+  - package-ecosystem: 'uv'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+  # Keeps the release tool's devDependencies in package.json and pnpm-lock.yaml up to date.
+  - package-ecosystem: 'npm'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    # 48 hours, like minimumReleaseAge in pnpm-workspace.yaml, which would refuse anything newer.
+    cooldown:
+      default-days: 2
+    groups:
+      eslint:
+        patterns: ['eslint', '@eslint/*', 'typescript-eslint']
+    ignore:
+      # typescript-eslint doesn't support TypeScript 7 yet.
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
+      # The types follow the oldest Node.js the release tool supports (engines in package.json).
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
