@@ -34,7 +34,7 @@
 # A rebase can fail on local changes. That shouldn't stop the other repositories from being cloned, so it's reported instead.
 - name: Fetch upstream and rebase {{ clone_fork_branch }} # noqa: command-instead-of-module
   ansible.builtin.shell: >-
-    git fetch upstream &&
+    git fetch origin && git fetch upstream &&
     git -c checkout.defaultRemote=origin switch {{ clone_fork_branch | quote }} &&
     git rebase upstream/{{ clone_fork_branch | quote }}
   args:
