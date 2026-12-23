@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # Keeps the hash-pinned actions and their version comments up to date.
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'

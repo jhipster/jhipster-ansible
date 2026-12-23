@@ -1,2 +1,3 @@
 playbooks/roles/documentation-archive-prepare/docker/tmp
 /.idea/
+/node_modules/
