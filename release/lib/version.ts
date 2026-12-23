@@ -27,12 +27,12 @@ export const isPrerelease = (version: string): boolean => parseVersion(version).
 /**
  * The npm dist-tag to publish to. Prereleases go to their identifier (beta, rc), never latest.
  * A final release goes to latest only when it's the highest version (or already is latest, after publishing);
- * otherwise the caller must choose.
+ * otherwise, or when npm's latest is unknown, the caller must choose.
  */
 export const distTagFor = (version: string, currentLatest: string | undefined): string | undefined => {
   const v = parseVersion(version);
   if (v.pre) return v.pre.id;
-  if (!currentLatest || compareVersions(version, currentLatest) >= 0) return 'latest';
+  if (currentLatest && compareVersions(version, currentLatest) >= 0) return 'latest';
   return undefined;
 };
 

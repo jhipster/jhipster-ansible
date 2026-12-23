@@ -1,25 +1,43 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+
+import type { Ctx } from './lib/context.ts';
 
 process.env.JHIPSTER_RELEASE_STATE_DIR = mkdtempSync(join(tmpdir(), 'release-state-'));
 process.env.JHIPSTER_RELEASE_DIR = mkdtempSync(join(tmpdir(), 'release-dir-'));
 
 const { compareVersions, distTagFor, isPrerelease, nextVersion, parseVersion } = await import('./lib/version.ts');
-const { fill, linkProblem, placeholdersLeft, sections, splitFiles, xLength, graphemes, composeUrls } = await import('./lib/text.ts');
+const { dropUnfilled, fill, linkProblem, placeholdersLeft, sections, splitFiles, xLength, graphemes, composeUrls } = await import('./lib/text.ts');
 const { readBomBuild, readDependenciesVersion, setBomBuild, setDependenciesVersion } = await import('./lib/constants.ts');
 const { checkCentral, checkGpgOutput, checkNpmAccess, readServer } = await import('./lib/credentials.ts');
-const { dispatchedRun, searchRange, releaseItems } = await import('./lib/gh.ts');
-const { loadState, saveState, recordLinks, postedLinks, stateDir, writeAtomically } = await import('./lib/state.ts');
+const { checkProblems, dispatchedRun, findMilestone, searchRange, releaseItems } = await import('./lib/gh.ts');
+const { execInteractive, execToLog } = await import('./lib/sh.ts');
+const { onlyApps, removeSamples, sampleApps, unsavedSamples, untaggedApps, markSamples } = await import('./lib/samples.ts');
+const { postOn, previewResult, waitForPreview } = await import('./lib/site.ts');
+const { lockState, statePath, loadState, saveState, recordLinks, postedLinks, stateDir, writeAtomically } = await import('./lib/state.ts');
 const { verify } = await import('./steps/verify.ts');
 const { lengthProblems } = await import('./steps/announce.ts');
 const { clipboardCommand, detectOs, findOnPath, openCommand, unsupported } = await import('./lib/platform.ts');
-const { checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } = await import('./lib/workspace.ts');
+const { checkClones, checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } = await import('./lib/workspace.ts');
 const { milestoneCommand, onCalendar, plist, systemdRunArgs } = await import('./lib/schedule.ts');
-const { optionArgs } = await import('./steps/release.ts');
+const { backgroundTasks, optionArgs, releaseSteps } = await import('./steps/release.ts');
+
+const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv, stdio: 'pipe' });
+/** A clone in a temporary folder, with one commit pushed to a bare repository next to it, its upstream remote. */
+const gitRepo = (name: string, branch = 'main'): string => {
+  const root = mkdtempSync(join(tmpdir(), 'release-git-'));
+  const dir = join(root, name);
+  git(root, 'init', '--quiet', '--bare', `--initial-branch=${branch}`, 'remote.git');
+  git(root, 'clone', '--quiet', '--origin', 'upstream', join(root, 'remote.git'), dir);
+  git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Initial commit');
+  git(dir, 'push', '--quiet', 'upstream', branch);
+  return dir;
+};
 
 describe('versions', () => {
   it('parses final and prerelease versions', () => {
@@ -39,6 +57,7 @@ describe('versions', () => {
     assert.equal(distTagFor('9.5.1', '9.5.0'), 'latest');
     assert.equal(distTagFor('9.5.1', '9.5.1'), 'latest');
     assert.equal(distTagFor('9.5.2', '10.0.0'), undefined);
+    assert.equal(distTagFor('9.5.2', undefined), undefined, "npm's latest couldn't be read");
   });
   it('names the next milestone', () => {
     assert.equal(nextVersion('10.0.0-beta.0'), '10.0.0-beta.1');
@@ -51,6 +70,9 @@ describe('text', () => {
     const text = fill('{{COUNT}} items on {{DATE}}', { COUNT: '1,556' });
     assert.equal(text, '1,556 items on {{DATE}}');
     assert.deepEqual(placeholdersLeft(text), ['DATE']);
+  });
+  it("leaves out the link of a network you didn't post to", () => {
+    assert.equal(dropUnfilled(fill('- LinkedIn: {{LINKEDIN}}\n- BlueSky: {{BLUESKY}}\nCheers', { LINKEDIN: 'https://lnkd.in/p/1' })), '- LinkedIn: https://lnkd.in/p/1\nCheers');
   });
   it('splits Claude output into files', () => {
     const files = splitFiles('<!-- FILE: a.md -->\n# A\n<!-- FILE: b.mdx -->\nB\n');
@@ -150,11 +172,27 @@ describe('release items', () => {
     const queries: string[] = [];
     const items = searchRange('q {range}', '2026-01-01', '2026-01-04', query => {
       queries.push(query);
-      if (query.endsWith('2026-01-01..2026-01-04')) return { total: 1500, items: [] };
+      if (query.endsWith('T00:00:00Z..2026-01-04T00:00:00Z')) return { total: 1500, items: [] };
       return { total: 2, items: [item(queries.length)] };
     });
-    assert.deepEqual(queries, ['q 2026-01-01..2026-01-04', 'q 2026-01-01..2026-01-02', 'q 2026-01-03..2026-01-04']);
+    assert.deepEqual(queries, ['q 2026-01-01T00:00:00Z..2026-01-04T00:00:00Z', 'q 2026-01-01T00:00:00Z..2026-01-02T12:00:00Z', 'q 2026-01-02T12:00:01Z..2026-01-04T00:00:00Z']);
     assert.equal(items.length, 2);
+  });
+  it('searches in UTC, so what merges on release evening in Denver counts', () => {
+    const queries: string[] = [];
+    releaseItems('v9.x_maintenance', '2026-12-04T18:00:00-07:00', '2026-12-07T20:00:00-07:00', query => (queries.push(query), { total: 0, items: [] }));
+    assert.match(queries[0], /merged:2026-12-05T01:00:00Z\.\.2026-12-08T03:00:00Z$/);
+  });
+  it('finds a milestone past the first 100', () => {
+    const titles = Array.from({ length: 238 }, (_, i) => ({ title: `${i}.0.0` }));
+    const get = ((_path: string, { page }: { page: number }) => titles.slice((page - 1) * 100, page * 100)) as unknown as Parameters<typeof findMilestone>[1];
+    assert.equal(findMilestone('237.0.0', get)?.title, '237.0.0');
+    assert.equal(findMilestone('238.0.0', get), undefined);
+  });
+  it('reports checks that failed, were cancelled or are still running', () => {
+    const run = (name: string, status: string, conclusion: string | null) => ({ name, status, conclusion });
+    const runs = [run('a', 'completed', 'success'), run('b', 'completed', 'skipped'), run('c', 'completed', 'failure'), run('d', 'completed', 'cancelled'), run('e', 'queued', null)];
+    assert.deepEqual(checkProblems(runs), { failed: ['c', 'd'], unfinished: ['e'] });
   });
   it('counts issues only for main, where they have no branch to filter on', () => {
     const asked: string[] = [];
@@ -206,7 +244,101 @@ describe('checking that the release is live', () => {
   });
 });
 
+describe('background tasks', () => {
+  it('keep working while the release waits for a command', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'background-'));
+    const task = execToLog(process.execPath, ['-e', `process.stdout.write('x'.repeat(400_000)); require('node:fs').writeFileSync(${JSON.stringify(join(dir, 'finished'))}, '')`], join(dir, 'task.log'));
+    execInteractive(process.execPath, ['-e', `const { existsSync } = require('node:fs'); const end = Date.now() + 10_000; const wait = () => existsSync(${JSON.stringify(join(dir, 'finished'))}) ? process.exit(0) : Date.now() > end ? process.exit(1) : setTimeout(wait, 50); wait();`]);
+    await task;
+    assert.equal(readFileSync(join(dir, 'task.log'), 'utf8').length, 400_000);
+  });
+});
+
+describe('approving the tag', () => {
+  it('asks again after a no, although the tag exists', async () => {
+    const dir = gitRepo('generator-jhipster');
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Release v1.0.0');
+    git(dir, 'tag', '--annotate', 'v1.0.0', '--message', 'v1.0.0');
+    const prepare = releaseSteps.find(step => step.id === 'prepare')!;
+    const ctx = { tag: 'v1.0.0', generatorDir: dir, state: { done: {} } } as unknown as Ctx;
+    assert.equal(await prepare.done!(ctx), false);
+    ctx.state.approved = git(dir, 'rev-parse', 'HEAD').toString().trim();
+    assert.equal(await prepare.done!(ctx), true);
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'another try');
+    git(dir, 'tag', '--force', 'v1.0.0');
+    assert.equal(await prepare.done!(ctx), false, 'the approval is for one commit');
+  });
+});
+
+describe('documentation archive', () => {
+  it("doesn't take a beta's archive for the final release's", async () => {
+    const dir = gitRepo('documentation-archive', 'gh-pages');
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Release v1.0.0-beta.0');
+    git(dir, 'push', '--quiet', 'upstream', 'gh-pages');
+    git(dir, 'remote', 'set-url', '--push', 'upstream', 'git@github.com:jhipster/documentation-archive.git');
+    const done = (tag: string) => backgroundTasks.archive.done!({ tag, githubFolder: join(dir, '..') } as unknown as Ctx);
+    assert.equal(await done('v1.0.0'), false);
+    assert.equal(await done('v1.0.0-beta.0'), true);
+  });
+});
+
+describe('sample apps', () => {
+  const script = '#!/bin/sh\nfolders=("app" "app-react" "app-vuejs")\nread -p "tag: " TAG\nfor f in "${folders[@]}"; do echo "$f $TAG"; done\n';
+  it('regenerates only the apps without the tag, since the script stops at one that has it', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'clones-'));
+    mkdirSync(join(folder, 'jhipster-automated-samples'));
+    writeFileSync(join(folder, 'jhipster-automated-samples', 'generate_projects.sh'), script);
+    assert.deepEqual(sampleApps(script), ['app', 'app-react', 'app-vuejs']);
+    const rest = untaggedApps(folder, 'v1.0.0', app => app === 'app');
+    assert.equal(execFileSync('bash', ['-c', onlyApps(script, rest)], { input: 'v1.0.0\n', encoding: 'utf8' }), 'app-react v1.0.0\napp-vuejs v1.0.0\n');
+    assert.throws(() => sampleApps('echo hi'), /Couldn't find the folders list/);
+  });
+  it("doesn't delete your own projects or unpushed work", () => {
+    const app = gitRepo('app');
+    const samples = join(app, '..');
+    rmSync(join(samples, 'remote.git'), { recursive: true });
+    assert.deepEqual(unsavedSamples(samples, ['app'], '1.0.0'), []);
+    git(app, 'commit', '--quiet', '--allow-empty', '--message', 'unpushed');
+    mkdirSync(join(samples, 'my-project'));
+    assert.deepEqual(unsavedSamples(samples, ['app'], '1.0.0').sort(), ['app', 'my-project']);
+    assert.throws(() => removeSamples(samples, ['app'], '1.0.0'), /these aren't on GitHub: .*my-project/);
+    // The clones of an earlier try of the same release can go.
+    markSamples(samples, '1.0.0');
+    removeSamples(samples, ['app'], '1.0.0');
+    assert.equal(existsSync(samples), false);
+  });
+});
+
+describe('site PR', () => {
+  const pr = (state?: string, headRefOid = 'abc') => ({ state: 'OPEN', headRefOid, statusCheckRollup: [{ context: 'CodeRabbit', state: 'SUCCESS' }, ...(state ? [{ context: 'netlify/jhipster-site/deploy-preview', state }] : [])] });
+  it('waits for the preview of the commit it pushed', async () => {
+    assert.equal(previewResult(pr('SUCCESS', 'old'), 'abc'), 'pending');
+    const answers = [pr(), pr('PENDING'), pr('SUCCESS')];
+    await waitForPreview(1, 'abc', () => answers.shift()!, async () => undefined);
+    assert.equal(answers.length, 0);
+    await assert.rejects(waitForPreview(1, 'abc', () => pr('FAILURE'), async () => undefined), /preview of .*pull\/1 failed/);
+  });
+  it("finds the release's post whatever its date", () => {
+    const dir = gitRepo('jhipster.github.io');
+    mkdirSync(join(dir, 'docs', 'releases'), { recursive: true });
+    writeFileSync(join(dir, 'docs', 'releases', '2026-12-07-jhipster-release-1.0.0.mdx'), 'edited');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '--quiet', '--message', 'post');
+    assert.equal(postOn(dir, 'HEAD', '1.0.0'), 'edited');
+    assert.equal(postOn(dir, 'HEAD', '2.0.0'), undefined);
+  });
+});
+
 describe('state', () => {
+  it("waits for another run of the same release, but not for one that's gone", async () => {
+    mkdirSync(stateDir(), { recursive: true });
+    const lock = `${statePath('1.2.9')}.lock`;
+    writeFileSync(lock, String(process.ppid));
+    let waited = 0;
+    await lockState('1.2.9', async () => (waited++, writeFileSync(lock, '999999999')));
+    assert.equal(waited, 1);
+    assert.equal(readFileSync(lock, 'utf8'), String(process.pid));
+  });
   it('resumes and refuses a different branch', () => {
     const state = loadState('1.2.3', 'main');
     state.done.prepare = '2026-12-04T00:00:00Z';
@@ -290,6 +422,16 @@ describe('platforms', () => {
 });
 
 describe('workspace checks', () => {
+  it('says how to get the clones release day needs', () => {
+    const dir = gitRepo('jhipster-bom');
+    const folder = join(dir, '..');
+    git(dir, 'remote', 'set-url', 'upstream', 'git@github.com:jhipster/jhipster-bom.git');
+    assert.equal(checkClones(folder, [{ repo: 'jhipster-bom', upstream: true }]).ok, true);
+    git(dir, 'remote', 'rename', 'upstream', 'origin');
+    assert.equal(checkClones(folder, [{ repo: 'jhipster-bom' }]).ok, true);
+    assert.match(checkClones(folder, [{ repo: 'jhipster-bom', upstream: true }]).message, /remote add upstream git@github\.com:jhipster\/jhipster-bom\.git/);
+    assert.match(checkClones(folder, [{ repo: 'documentation-archive', upstream: true }]).message, /git clone -o upstream git@github\.com:jhipster\/documentation-archive\.git/);
+  });
   it('lists every missing tool with how to install it', () => {
     const check = checkTools('linux', cmd => cmd !== 'ansible-playbook' && cmd !== 'gh');
     assert.equal(check.ok, false);

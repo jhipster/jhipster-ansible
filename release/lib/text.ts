@@ -9,6 +9,13 @@ export const fill = (text: string, values: Record<string, string | number | unde
 
 export const placeholdersLeft = (text: string): string[] => [...new Set([...text.matchAll(/\{\{([A-Z_]+)\}\}/g)].map(m => m[1]))];
 
+/** Removes the lines with a placeholder that has no value, like the link of a network you didn't post to. */
+export const dropUnfilled = (text: string): string =>
+  text
+    .split('\n')
+    .filter(line => placeholdersLeft(line).length === 0)
+    .join('\n');
+
 /** Splits Claude's output into files at `<!-- FILE: name -->` markers. */
 export const splitFiles = (output: string): Record<string, string> => {
   const files: Record<string, string> = {};

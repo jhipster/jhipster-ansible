@@ -27,21 +27,35 @@ export const openForReview = (files: string[]): void => {
   for (const file of files) open(file);
 };
 
+/** Asks a yes/no question that doesn't stop the run either way. */
+export const confirm = async (question: string): Promise<boolean> => {
+  console.log(`\n${question}`);
+  if (isDryRun()) {
+    console.log('  [dry-run] yes');
+    return true;
+  }
+  for (;;) {
+    const answer = (await prompt('[y]es / [n]o: ')).toLowerCase();
+    if (answer === 'y' || answer === 'yes') return true;
+    if (answer === 'n' || answer === 'no') return false;
+  }
+};
+
 /**
- * Shows what's about to happen and waits for approval.
- * Returns true to go ahead and false to skip this step. "n" stops the run; rerunning resumes here.
+ * Shows what's about to happen and waits for approval. "n" stops the run; rerunning resumes here.
+ * With skip, for steps the rest of the release can do without, it can also return false to skip this one.
  */
-export const gate = async (summary: string, files: string[] = []): Promise<boolean> => {
+export const gate = async (summary: string, files: string[] = [], { skip = false }: { skip?: boolean } = {}): Promise<boolean> => {
   console.log(`\n${summary}`);
   if (isDryRun()) {
     console.log('  [dry-run] approved');
     return true;
   }
   for (;;) {
-    const choices = files.length > 0 ? '[y]es / [n]o / [e]dit / [s]kip' : '[y]es / [n]o / [s]kip';
+    const choices = ['[y]es', '[n]o', ...(files.length > 0 ? ['[e]dit'] : []), ...(skip ? ['[s]kip'] : [])].join(' / ');
     const answer = (await prompt(`Go ahead? ${choices}: `)).toLowerCase();
     if (answer === 'y' || answer === 'yes') return true;
-    if (answer === 's' || answer === 'skip') return false;
+    if (skip && (answer === 's' || answer === 'skip')) return false;
     if (answer === 'n' || answer === 'no') throw new Stopped('Stopped at your request. Run the same command to continue from here.');
     if ((answer === 'e' || answer === 'edit') && files.length > 0) {
       openForReview(files);

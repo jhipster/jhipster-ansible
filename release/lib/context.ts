@@ -25,6 +25,8 @@ export type Ctx = {
   state: State;
   previousTag: string;
   previousDate: string;
+  /** When the previous release was committed, for searching what came after it. */
+  previousTime: string;
 };
 
 const expandHome = (path: string): string => path.replace(/^~(?=$|\/)/, homedir());
@@ -38,6 +40,7 @@ export const createContext = (version: string, options: Options): Ctx => {
   // The last release tag reachable from the branch, which isn't this release.
   const previousTag = read('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*', '--exclude', tag, `${remote}/${options.branch}`], { cwd: generatorDir });
   const previousDate = read('git', ['log', '-1', '--format=%cs', previousTag], { cwd: generatorDir });
+  const previousTime = read('git', ['log', '-1', '--format=%cI', previousTag], { cwd: generatorDir });
   return {
     version,
     tag,
@@ -52,6 +55,7 @@ export const createContext = (version: string, options: Options): Ctx => {
     state: loadState(version, options.branch),
     previousTag,
     previousDate,
+    previousTime,
   };
 };
 

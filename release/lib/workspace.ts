@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Check } from './credentials.ts';
@@ -73,6 +73,22 @@ export const checkUnpushed = (branch: string, remote: string, commits: string[])
         ok: false,
         message: `has ${commits.length} commit${commits.length === 1 ? '' : 's'} that ${commits.length === 1 ? "isn't" : "aren't"} on ${remote}/${branch}, which would be released: ${commits.slice(0, 5).join('; ')}. Push them in a PR, or reset with: git switch ${branch} && git reset --hard ${remote}/${branch}`,
       };
+
+/** A clone release day needs. upstream means its playbook pushes to a remote called upstream; otherwise any name works. */
+export type Clone = { repo: string; upstream?: boolean };
+
+/** Checks the other clones when the vote starts, since the first use of some is after the tag is pushed. */
+export const checkClones = (githubFolder: string, clones: Clone[]): Check => {
+  const problems = clones.flatMap(({ repo, upstream }) => {
+    const dir = join(githubFolder, repo);
+    const url = `git@github.com:jhipster/${repo}.git`;
+    const remotes = existsSync(dir) ? tryRead('git', ['remote', '-v'], { cwd: dir }) : undefined;
+    if (remotes === undefined) return [`${dir} isn't a clone yet. Run: git clone -o upstream ${url} ${dir}`];
+    const wanted = new RegExp(`^${upstream ? 'upstream' : '\\S+'}\\s+\\S*[:/]jhipster/${repo}(\\.git)?\\s+\\(push\\)`, 'm');
+    return wanted.test(remotes) ? [] : [`${dir} has no upstream remote. Run: git -C ${dir} remote add upstream ${url}`];
+  });
+  return { name: 'Other clones', ok: problems.length === 0, message: problems.join(' ') || clones.map(c => c.repo).join(', ') };
+};
 
 /** The playbooks push to a remote called upstream. */
 export const checkUpstream = (remotes: string): Check =>
