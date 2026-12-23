@@ -9,9 +9,9 @@ import { type State, saveState } from './state.ts';
  * A line of the comment, checked when all its steps are done. {version} in the title becomes the version. An item can
  * also wait for a step shown elsewhere, checkedBy, and then read doneTitle. An item with live stays pending after its
  * steps until the final check with that id sees it live. doing is what it says while one of its steps runs. An
- * online item isn't shown when the release leaves JHipster Online alone, and an optional one only while it runs or once it has links.
+ * optional item is only shown while it runs or once it has links.
  */
-export type Item = { title: string; steps: string[]; checkedBy?: string; doneTitle?: string; live?: string; doing?: string; online?: boolean; optional?: boolean };
+export type Item = { title: string; steps: string[]; checkedBy?: string; doneTitle?: string; live?: string; doing?: string; optional?: boolean };
 
 export type Section = { title: string; items: Item[] };
 
@@ -48,7 +48,7 @@ export const progressSections: Section[] = [
       { title: 'Sample apps updated', doing: 'Updating sample apps...', steps: ['samples'], live: 'samples' },
       { title: 'Announced', doing: 'Announcing...', steps: ['announce', 'followup-email', 'invoice'] },
       // Left out when the release leaves JHipster Online alone, like a pre-release.
-      { title: 'JHipster Online released', doing: 'Releasing JHipster Online...', steps: ['online-image', 'online-upgrade', 'online-release'], live: 'online', online: true },
+      { title: 'JHipster Online released', doing: 'Releasing JHipster Online...', steps: ['online-image', 'online-upgrade', 'online-release'], live: 'online' },
     ],
   },
 ];
@@ -104,8 +104,8 @@ export type Progress = {
   live?: Record<string, string>;
   /** Step ids running now. */
   active: Iterable<string>;
-  /** Hides the online items. */
-  skipOnline?: boolean;
+  /** Step ids this release leaves out, whose items aren't shown. */
+  skipped?: string[];
   /** The GitHub release, once it's published. */
   releaseUrl?: string;
   now: Date;
@@ -146,8 +146,8 @@ export const formatTime = (date: Date, timeZone: string): string => {
  * bottom once the GitHub release is out. The last-updated note goes away when everything is checked, since GitHub
  * shows when the comment was last edited.
  */
-export const renderProgress = ({ version, sections: all, links = {}, done, live = {}, active, skipOnline = false, releaseUrl, now, timeZone = 'UTC' }: Progress): string => {
-  const sections = all.map(section => ({ ...section, items: section.items.filter(item => !(skipOnline && item.online)) }));
+export const renderProgress = ({ version, sections: all, links = {}, done, live = {}, active, skipped = [], releaseUrl, now, timeZone = 'UTC' }: Progress): string => {
+  const sections = all.map(section => ({ ...section, items: section.items.filter(item => !item.steps.some(id => skipped.includes(id))) }));
   const running = new Set(active);
   const stepsDone = (item: Item): boolean => item.steps.every(id => done[id]) && (!item.checkedBy || done[item.checkedBy] !== undefined);
   const isChecked = (item: Item): boolean => stepsDone(item) && (!item.live || live[item.live] !== undefined);

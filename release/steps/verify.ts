@@ -5,6 +5,7 @@ import { REPO, ghGet } from '../lib/gh.ts';
 import { log } from '../lib/log.ts';
 import { untaggedApps } from '../lib/samples.ts';
 import { tryRead } from '../lib/sh.ts';
+import { saveState } from '../lib/state.ts';
 import { liveOnlineVersion, skipsOnline } from './online.ts';
 import { distTag, siteUrl } from './release.ts';
 
@@ -50,13 +51,13 @@ export const probes = (ctx: Ctx): Probe[] => [
     },
   },
   { name: 'sample apps tagged', id: 'samples', check: () => untaggedApps(ctx.githubFolder, ctx.tag).length === 0 },
-  {
+  ...(ctx.state.nextReleaseSkipped ? [] : [{
     name: `"Prepare for next release" on ${ctx.branch}`,
     id: 'next-release',
     check: () => !ctx.state.nextReleasePr || tryRead('gh', ['pr', 'view', String(ctx.state.nextReleasePr), '--repo', REPO, '--json', 'state', '--jq', '.state']) === 'MERGED',
-  },
+  }]),
   // JHipster Online's deploy runs when its release is published, and takes a few minutes.
-  ...(skipsOnline(ctx) ? [] : [{ name: 'start.jhipster.tech', id: 'online', check: async () => ctx.state.onlineVersion !== undefined && (await liveOnlineVersion()) === ctx.state.onlineVersion }]),
+  ...(skipsOnline(ctx) || !ctx.state.onlineVersion ? [] : [{ name: 'start.jhipster.tech', id: 'online', check: async () => (await liveOnlineVersion()) === ctx.state.onlineVersion }]),
 ];
 
 /**
@@ -92,3 +93,15 @@ export const verify = async (
   }
   log(ctx.version, 'done', `Every check passed. ${ctx.version} is released.`);
 };
+
+/** Runs the final checks, and checks off their items in the progress comment. */
+export const verifyLive = (ctx: Ctx, checks = probes(ctx), options: { minutes?: number; pause?: () => Promise<unknown> } = {}): Promise<void> =>
+  verify(ctx, checks, {
+    ...options,
+    passed: probe => {
+      if (!probe.id) return;
+      ctx.state.live = { ...ctx.state.live, [probe.id]: new Date().toISOString() };
+      saveState(ctx.state);
+      ctx.report?.();
+    },
+  });

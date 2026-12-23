@@ -658,7 +658,11 @@ export const releaseSteps: Step[] = [
       if (!isDryRun() && !branchPushed(ctx)) {
         throw new Stopped(`The release commits aren't on ${ctx.branch} yet. Once https://github.com/${REPO}/pull/${ctx.state.releasePr} is merged, run the same command again.`);
       }
-      if (!(await gate(`Push "Prepare for next release" to ${ctx.branch}, so CI builds jhipster-bom from source again and ${ctx.branch} is open for contributions.`, [], { skip: true }))) return;
+      if (!(await gate(`Push "Prepare for next release" to ${ctx.branch}, so CI builds jhipster-bom from source again and ${ctx.branch} is open for contributions.`, [], { skip: true }))) {
+        ctx.state.nextReleaseSkipped = true;
+        saveState(ctx.state);
+        return;
+      }
       const { commit, pr } = pushCommit(ctx, {
         name: 'next',
         base: ctx.branch,

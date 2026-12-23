@@ -28,6 +28,8 @@ export type State = {
   approved?: string;
   /** The "Prepare for next release" commit pushed after the release, or its PR when the branch only takes PRs. */
   nextReleaseCommit?: string;
+  /** You chose to push "Prepare for next release" yourself. */
+  nextReleaseSkipped?: boolean;
   nextReleasePr?: number;
   /** The PR with the release commits, when the branch refused the push. */
   releasePr?: number;

@@ -10,7 +10,7 @@ import { postedLinks, recordLinks, saveState } from '../lib/state.ts';
 import { composeUrls, dropUnfilled, fill, graphemes, linkProblem, sections, template, xLength } from '../lib/text.ts';
 import { finalValues, releaseUrl, siteUrl } from './release.ts';
 import { onlineSteps } from './online.ts';
-import { probes, verify } from './verify.ts';
+import { verifyLive } from './verify.ts';
 
 const firstName = (): string => (tryRead('git', ['config', 'user.name']) ?? '').split(' ')[0];
 
@@ -101,15 +101,7 @@ export const announceSteps: Step[] = [
         console.log('  [dry-run] would check npm, the GitHub release, the site, the archive, the samples and JHipster Online every minute for up to 2 hours');
         return;
       }
-      await verify(ctx, probes(ctx), {
-        // Checks off its item in the progress comment.
-        passed: probe => {
-          if (!probe.id) return;
-          ctx.state.live = { ...ctx.state.live, [probe.id]: new Date().toISOString() };
-          saveState(ctx.state);
-          ctx.report?.();
-        },
-      });
+      await verifyLive(ctx);
     },
   },
 ];

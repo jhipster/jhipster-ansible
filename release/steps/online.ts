@@ -7,6 +7,7 @@ import { Stopped, ask, gate } from '../lib/gate.ts';
 import { ghGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
 import { exec, isDryRun, read, tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
+import { compareVersions } from '../lib/version.ts';
 import { type Repo, editFile, pushCommit } from '../lib/worktree.ts';
 import { releaseUrl } from './release.ts';
 
@@ -77,6 +78,12 @@ export const liveOnlineVersion = async (): Promise<string | undefined> => {
   }
 };
 
+/** The version has to go up: main's was released already, and its release is what deploys. */
+export const onlineVersionProblem = (answer: string, current: string): string | undefined => {
+  if (!/^\d+\.\d+\.\d+$/.test(answer)) return 'Enter a version like 2.46.0.';
+  return compareVersions(answer, current) > 0 ? undefined : `JHipster Online is at ${current} already. Enter a higher version.`;
+};
+
 type Release = { id: number; tag_name: string; draft: boolean; body: string | null; html_url: string };
 
 /**
@@ -112,7 +119,7 @@ export const onlineSteps: Step[] = [
       const suggested = nextOnlineVersion(current);
       const next =
         (await ask(`JHipster Online's version for JHipster ${ctx.version}? (Enter for ${suggested})`, suggested, answer =>
-          answer === '' || /^\d+\.\d+\.\d+$/.test(answer) ? undefined : 'Enter a version like 2.46.0.',
+          answer === '' ? undefined : onlineVersionProblem(answer, current),
         )) || suggested;
       if (!(await gate(`Push "Upgrade to JHipster ${ctx.version}" to jhipster-online's main: the jhipster/jhipster:v${ctx.version} image, and version ${next} in package.json and pom.xml.`, [], { skip: true }))) return skipOnline(ctx);
       const { pr } = pushCommit(

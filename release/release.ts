@@ -18,7 +18,7 @@ import { announceSteps } from './steps/announce.ts';
 import { milestoneSteps } from './steps/milestone.ts';
 import { skipsOnline } from './steps/online.ts';
 import { backgroundTasks, finishBackground, releasePreflight, releaseSteps, releaseUrl, siteUrl } from './steps/release.ts';
-import { probes, verify } from './steps/verify.ts';
+import { verifyLive } from './steps/verify.ts';
 import { bomOnCentral, bomVersion, preflight, voteOver, voteSteps } from './steps/vote.ts';
 
 const usage = `Usage: pnpm release <version> [status | milestone | verify] [options]
@@ -101,7 +101,7 @@ const reportProgress = (ctx: Ctx): (() => void) => {
       done: ctx.state.done,
       // Pushed straight to the branch, it's there already. A PR for it still has to merge.
       live: { ...(ctx.state.nextReleasePr ? {} : { 'next-release': 'pushed' }), ...ctx.state.live },
-      skipOnline: skipsOnline(ctx),
+      skipped: [...(skipsOnline(ctx) ? ['online-release'] : []), ...(ctx.state.nextReleaseSkipped ? ['next-release'] : [])],
       active: ctx.active,
       releaseUrl: ctx.state.done['github-release'] ? releaseUrl(ctx) : undefined,
       now: new Date(),
@@ -132,7 +132,7 @@ const status = async (ctx: Ctx): Promise<void> => {
 };
 
 const main = async (): Promise<void> => {
-  if (command === undefined || command === 'milestone') await lockState(version);
+  if (command === undefined || command === 'milestone' || command === 'verify') await lockState(version);
   const ctx = createContext(version, {
     branch: values.branch,
     githubFolder: values['github-folder'],
@@ -146,7 +146,8 @@ const main = async (): Promise<void> => {
       ctx.report = reportProgress(ctx);
       return runSteps(ctx, milestoneSteps);
     case 'verify':
-      return verify(ctx, probes(ctx));
+      if (ctx.state.progressComment) ctx.report = reportProgress(ctx);
+      return verifyLive(ctx);
     case 'task': {
       // A background task started by the release run; the parent records it as done.
       const task = backgroundTasks[taskId];
@@ -160,6 +161,8 @@ const main = async (): Promise<void> => {
       throw new Error(`Unknown command ${command}.\n\n${usage}`);
   }
   ctx.report = reportProgress(ctx);
+  // Catches up when the last run's updates failed.
+  if (ctx.state.progressComment) ctx.report();
   const bom = bomVersion(ctx);
   await preflight(ctx, { central: bom.needsRelease && !(await bomOnCentral(bom.version)) });
   await runSteps(ctx, voteSteps);

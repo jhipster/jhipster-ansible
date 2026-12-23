@@ -19,10 +19,10 @@ const { execInteractive, execToLog } = await import('./lib/sh.ts');
 const { onlyApps, removeSamples, sampleApps, unsavedSamples, untaggedApps, markSamples } = await import('./lib/samples.ts');
 const { postOn, previewResult, waitForPreview } = await import('./lib/site.ts');
 const { lockState, statePath, loadState, saveState, recordLinks, postedLinks, stateDir, writeAtomically } = await import('./lib/state.ts');
-const { probes, verify } = await import('./steps/verify.ts');
+const { probes, verify, verifyLive } = await import('./steps/verify.ts');
 const { checkJava, compareJavaVersions, currentJava, findJdk, parseJavaVersion } = await import('./lib/java.ts');
 const { readReactJhipster, readRecommendedJava, setReactJhipster } = await import('./lib/constants.ts');
-const { nextOnlineVersion, onlineSteps, readPackageVersion, setBaseImage, setPackageVersion, setPomVersion, skipsOnline, usesImage } = await import('./steps/online.ts');
+const { nextOnlineVersion, onlineSteps, onlineVersionProblem, readPackageVersion, setBaseImage, setPackageVersion, setPomVersion, skipsOnline, usesImage } = await import('./steps/online.ts');
 const { lengthProblems } = await import('./steps/announce.ts');
 const { clipboardCommand, detectOs, findOnPath, openCommand, unsupported } = await import('./lib/platform.ts');
 const { checkClones, checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } = await import('./lib/workspace.ts');
@@ -43,6 +43,9 @@ const gitRepo = (name: string, branch = 'main'): string => {
   const dir = join(root, name);
   git(root, 'init', '--quiet', '--bare', `--initial-branch=${branch}`, 'remote.git');
   git(root, 'clone', '--quiet', '--origin', 'upstream', join(root, 'remote.git'), dir);
+  // For the merges the tool makes, since CI has no Git identity.
+  git(dir, 'config', 'user.name', 'Test');
+  git(dir, 'config', 'user.email', 'test@example.com');
   git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Initial commit');
   git(dir, 'push', '--quiet', 'upstream', branch);
   return dir;
@@ -328,6 +331,11 @@ describe('JHipster Online', () => {
     assert.equal(setPomVersion(pom, '2.45.0'), pom.replace('2.44.0', '2.45.0'));
     assert.throws(() => setBaseImage('FROM node:24\n', '9.5.0'), /Couldn't find the FROM jhipster\/jhipster line/);
   });
+  it('needs a version higher than the released one, since the release is what deploys', () => {
+    assert.equal(onlineVersionProblem('2.45.0', '2.44.0'), undefined);
+    assert.match(onlineVersionProblem('2.44.0', '2.44.0')!, /at 2\.44\.0 already/);
+    assert.match(onlineVersionProblem('v2.45', '2.44.0')!, /like 2\.46\.0/);
+  });
   it('leaves it alone for pre-releases, older major versions and when you skip it', () => {
     const skips = (distTag: string, state = {}, prerelease = false): boolean => skipsOnline({ prerelease, options: {}, state: { done: {}, distTag, ...state } } as unknown as Ctx);
     assert.equal(skips('latest'), false);
@@ -338,7 +346,7 @@ describe('JHipster Online', () => {
     assert.ok(!probes(ctx).some(probe => probe.id === 'online'));
   });
   it('leaves JHipster Online out of the comment when the release does', () => {
-    const body = (skipOnline: boolean): string => renderProgress({ version: '1.2.3', sections: progressSections, done: {}, active: [], skipOnline, now: new Date() });
+    const body = (skipOnline: boolean): string => renderProgress({ version: '1.2.3', sections: progressSections, done: {}, active: [], skipped: skipOnline ? ['online-release'] : [], now: new Date() });
     assert.match(body(false), /JHipster Online released/);
     assert.doesNotMatch(body(true), /JHipster Online/);
   });
@@ -445,6 +453,19 @@ describe('release commits', () => {
     assert.match(git(dir, 'show', 'upstream/main:other.txt').toString(), /^$/);
     assert.equal(await step('next-release').done!(ctx), false, 'now it uses the released bom');
     assert.equal(onTopOf(dir, 'upstream/main', 'upstream/main'), git(dir, 'rev-parse', 'upstream/main').toString().trim());
+  });
+  it('leaves "Prepare for next release" out of the comment and the final checks when you skip it', () => {
+    const body = renderProgress({ version: '1.2.3', sections: progressSections, done: { 'next-release': 'x' }, active: [], skipped: ['next-release'], now: new Date() });
+    assert.doesNotMatch(body, /Prepare for next release/);
+    const ctx = { version: '1.2.3', tag: 'v1.2.3', branch: 'main', prerelease: true, options: { distTag: 'beta' }, state: { done: {}, nextReleaseSkipped: true } } as unknown as Ctx;
+    assert.ok(!probes(ctx).some(probe => probe.id === 'next-release'));
+  });
+  it('checks off the comment from verify too', async () => {
+    const reports: string[] = [];
+    const ctx = { version: '1.2.8', state: { version: '1.2.8', branch: 'main', done: {} }, report: () => reports.push(Object.keys(ctx.state.live ?? {}).join()) } as unknown as Ctx;
+    await verifyLive(ctx, [{ name: 'npm', id: 'npm', check: () => true }, { name: 'site', id: 'site', check: () => true }], { minutes: 1, pause: async () => undefined });
+    assert.deepEqual(reports, ['npm', 'npm,site']);
+    assert.ok(loadState('1.2.8', 'main').live?.site);
   });
   it("stops before the next version when the release PR hasn't merged", async () => {
     const { dir, ctx, commit } = generator('2.0.0-SNAPSHOT', true);
@@ -638,7 +659,7 @@ describe('progress comment', () => {
     assert.doesNotMatch(render({ site: 'x' }), /Last updated/);
   });
   it('has an item for every final check', () => {
-    const ctx = { version: '1.2.3', tag: 'v1.2.3', prerelease: false, options: { publish: 'local', distTag: 'latest' }, state: { done: {} } } as unknown as Parameters<typeof probes>[0];
+    const ctx = { version: '1.2.3', tag: 'v1.2.3', prerelease: false, options: { publish: 'local', distTag: 'latest' }, state: { done: {}, onlineVersion: '2.45.0' } } as unknown as Parameters<typeof probes>[0];
     const items = new Set(progressSections.flatMap(section => section.items.flatMap(item => (item.live ? [item.live] : []))));
     assert.deepEqual(probes(ctx).map(probe => probe.id).sort(), [...items].sort());
   });
