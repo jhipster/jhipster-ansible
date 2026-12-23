@@ -10,6 +10,12 @@
   args:
     chdir: '{{github_folder}}/{{github_repository}}'
   ignore_errors: no
+# This comes before the rebase, which would rewrite the tagged release commit when upstream/main has moved.
+- name: Check that {{release_version}} isn't tagged yet
+  shell: "! git rev-parse -q --verify refs/tags/{{release_version | quote}} >/dev/null || { echo '{{release_version}} is already tagged. If only the deploy failed, run jhipster-bom-release.yml. If this playbook failed before its last step, start over: git tag -d {{release_version}}, git reset --hard upstream/main, then run it again.' >&2; exit 1; }"
+  args:
+    chdir: '{{github_folder}}/{{github_repository}}'
+  changed_when: false
 - name: 'Local: git rebase upstream/main'
   shell: git rebase upstream/main
   args:
@@ -17,13 +23,6 @@
   ignore_errors: no
 
 # Prepare the release
-# After a failed deploy, rerun only jhipster-bom-release.yml: preparing again would add a second release commit.
-- name: Check that {{release_version}} isn't tagged yet
-  shell: "! git rev-parse -q --verify refs/tags/{{release_version | quote}} >/dev/null || { echo '{{release_version}} is already tagged. To retry the deploy, run jhipster-bom-release.yml.' >&2; exit 1; }"
-  args:
-    chdir: '{{github_folder}}/{{github_repository}}'
-  changed_when: false
-
 - name: Change version to {{release_version}}
   shell: ./jhipster-version.sh {{release_version}}
   args:
