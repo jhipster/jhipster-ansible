@@ -72,7 +72,8 @@ export const systemdRunArgs = (version: string, when: Date, command: string, pat
 
 const hasSystemdUser = (): boolean => has('systemd-run') && tryRead('systemctl', ['--user', 'is-system-running']) !== undefined;
 
-const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
+/** Quotes text as one argument for a shell. */
+export const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
 /**
  * Schedules `release.ts <version> milestone` for when the vote ends. Returns how it was scheduled, or undefined when

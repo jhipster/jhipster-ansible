@@ -10,6 +10,7 @@ import { REPO, type Item, type Milestone, type WorkflowRun, checkProblems, check
 import { localDate, log } from '../lib/log.ts';
 import { exec, execInteractive, execToLog, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { markSamples, onlyApps, readSampleScript, removeSamples, sampleApps, samplesFolder, unsavedMessage, unsavedSamples, untaggedApps } from '../lib/samples.ts';
+import { quote } from '../lib/schedule.ts';
 import { SITE, closedMessage, postOn, sitePr, waitForPreview } from '../lib/site.ts';
 import { saveState } from '../lib/state.ts';
 import { fill } from '../lib/text.ts';
@@ -212,7 +213,7 @@ export const backgroundTasks: Record<string, Step> = {
       // Generate with the tagged checkout instead of the npm package, which npm keeps "Validating" for about 12 minutes.
       const bin = join(ctx.dir, 'bin');
       mkdirSync(bin, { recursive: true });
-      writeFileSync(join(bin, 'jhipster'), `#!/bin/sh\nexec node '${join(ctx.generatorDir, 'bin', 'jhipster.cjs')}' "$@"\n`, { mode: 0o755 });
+      writeFileSync(join(bin, 'jhipster'), `#!/bin/sh\nexec node ${quote(join(ctx.generatorDir, 'bin', 'jhipster.cjs'))} "$@"\n`, { mode: 0o755 });
       const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
       const automated = join(ctx.githubFolder, 'jhipster-automated-samples');
       const samples = samplesFolder(ctx.githubFolder);
@@ -250,6 +251,7 @@ export const backgroundTasks: Record<string, Step> = {
 };
 
 const running = new Map<string, Promise<void>>();
+const settled = new Set<string>();
 
 /** The options a child release.ts process needs to work out the same dist-tag and publish mode. */
 export const optionArgs = (options: Pick<Options, 'publish' | 'distTag'>): string[] => [
@@ -273,13 +275,24 @@ export const startTask = async (ctx: Ctx, id: string): Promise<void> => {
   if (isDryRun()) args.push('--dry-run');
   const start = Date.now();
   const result = execToLog(process.execPath, args, logFile).then(() => {
+    settled.add(id);
     markDone(ctx, id);
     log(ctx.version, 'step', `${task.title} (${Math.round((Date.now() - start) / 1000)}s, in the background)`);
     console.log(`  ✔ ${task.title}`);
   });
   // A failure is reported by "Wait for the background tasks"; without this handler, Node exits on the unhandled rejection.
-  result.catch(() => undefined);
+  result.catch(() => {
+    settled.add(id);
+  });
   running.set(id, result);
+};
+
+/** Before stopping, lets the background tasks finish. A rerun would start them again in the same folders. */
+export const finishBackground = async (): Promise<void> => {
+  const names = [...running.keys()].filter(id => !settled.has(id));
+  if (names.length === 0) return;
+  console.log(`\nWaiting for the background tasks to finish before stopping: ${names.join(', ')}. Press Ctrl+C to stop them too.`);
+  await Promise.allSettled(running.values());
 };
 
 export const releaseSteps: Step[] = [
@@ -342,6 +355,8 @@ export const releaseSteps: Step[] = [
     title: 'Start the site, archive, samples and Docker tasks',
     run: async ctx => {
       const docker = await confirm('Also remove the Docker images that no container uses?');
+      ctx.state.docker = docker;
+      saveState(ctx.state);
       for (const id of ['site', 'archive', 'samples', ...(docker ? ['docker'] : [])]) await startTask(ctx, id);
     },
   },
@@ -425,7 +440,7 @@ export const releaseSteps: Step[] = [
     title: 'Wait for the background tasks',
     run: async ctx => {
       // After a failure or an interrupted run, restart the tasks that haven't finished.
-      for (const id of ['site', 'archive', 'samples', 'next-release-pr']) {
+      for (const id of ['site', 'archive', 'samples', 'next-release-pr', ...(ctx.state.docker ? ['docker'] : [])]) {
         if (!running.has(id)) await startTask(ctx, id);
       }
       const results = await Promise.allSettled(running.values());
