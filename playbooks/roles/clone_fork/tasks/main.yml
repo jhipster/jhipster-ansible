@@ -52,7 +52,7 @@
     git fetch upstream &&
     { git fetch origin || git rev-parse -q --verify refs/heads/{{ clone_fork_branch | quote }}; } &&
     git -c checkout.defaultRemote=origin switch {{ clone_fork_branch | quote }} &&
-    git rebase upstream/{{ clone_fork_branch | quote }}
+    { git rebase upstream/{{ clone_fork_branch | quote }} || { git rebase --abort; exit 1; }; }
   args:
     chdir: "{{ github_folder }}/{{ clone_fork_repository }}"
   register: clone_fork_rebase
