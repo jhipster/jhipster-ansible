@@ -483,7 +483,6 @@ describe('release commits', () => {
     git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Change version for development');
     git(dir, 'checkout', '--quiet', '1.0.0');
     mergeElsewhere(dir);
-    git(dir, 'fetch', '--quiet', 'upstream');
     pushBom(ctx, '1.0.0');
     git(dir, 'fetch', '--quiet', 'upstream');
     assert.ok(isIn(dir, '1.0.0', 'upstream/main') && isIn(dir, 'main', 'upstream/main'));

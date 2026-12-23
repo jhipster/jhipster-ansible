@@ -116,7 +116,7 @@ const commitPreparation = (ctx: Ctx): void => {
       files.push(editFile(dir, REACT_PACKAGE, text => setReactJhipster(text, reactJhipster)));
     }
     updateBuildMatrixSnapshot(dir);
-    exec('git', ['add', '--', ...files, '.blueprint/github-build-matrix'], { cwd: dir });
+    exec('git', ['add', '--update', '--', ...files, '.blueprint/github-build-matrix'], { cwd: dir });
     exec('git', ['commit', '--quiet', '--message', `Prepare for ${ctx.version} release`], { cwd: dir });
   } catch (error) {
     // The checkout was clean, so undo the edits. Otherwise the next run refuses the uncommitted changes.
@@ -137,6 +137,7 @@ export const pushBom = (ctx: Ctx, version: string): void => {
   if (tryRead('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${version}`], { cwd: dir }) === undefined) {
     throw new Error(`jhipster-bom ${version} is on Maven Central, but ${dir} doesn't have its tag. Push the tag and main from the machine that released it, then run the same command again.`);
   }
+  exec('git', ['fetch', '--quiet', 'upstream', 'main'], { cwd: dir });
   exec('git', ['push', '--quiet', 'upstream', `refs/tags/${version}`], { cwd: dir });
   exec('git', ['push', '--quiet', 'upstream', `${onTopOf(dir, 'upstream/main', 'refs/heads/main')}:refs/heads/main`], { cwd: dir });
 };
