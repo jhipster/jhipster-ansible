@@ -119,7 +119,7 @@ const reportProgress = (ctx: Ctx): (() => void) => {
 const startReporting = (ctx: Ctx): void => {
   ctx.report = reportProgress(ctx);
   // Catches up when the last run's updates failed.
-  if (ctx.state.progressComment) ctx.report();
+  ctx.report();
 };
 
 const status = async (ctx: Ctx): Promise<void> => {
@@ -152,7 +152,7 @@ const main = async (): Promise<void> => {
       startReporting(ctx);
       return runSteps(ctx, milestoneSteps);
     case 'verify':
-      if (ctx.state.progressComment) startReporting(ctx);
+      startReporting(ctx);
       return verifyLive(ctx);
     case 'task': {
       // A background task started by the release run; the parent records it as done.

@@ -54,11 +54,16 @@ const onlineRepo = (ctx: Ctx): Repo => {
   return { dir, remote: jhipsterRemote(dir, 'jhipster-online'), slug: ONLINE };
 };
 
-/** Reads a file from jhipster-online's main on GitHub, after fetching it. */
-const mainFile = (repo: Repo, path: string): string => {
+/** The commit jhipster-online's main is at on GitHub. Reading and tagging that one commit stays right when main moves meanwhile. */
+const fetchMain = (repo: Repo): string => {
   read('git', ['fetch', '--quiet', repo.remote, 'main'], { cwd: repo.dir });
-  return read('git', ['show', `${repo.remote}/main:${path}`], { cwd: repo.dir });
+  return read('git', ['rev-parse', `${repo.remote}/main`], { cwd: repo.dir });
 };
+
+const fileAt = (repo: Repo, commit: string, path: string): string => read('git', ['show', `${commit}:${path}`], { cwd: repo.dir });
+
+/** Reads a file from jhipster-online's main on GitHub, after fetching it. */
+const mainFile = (repo: Repo, path: string): string => fileAt(repo, fetchMain(repo), path);
 
 export const imageOnDockerHub = async (version: string): Promise<boolean> => {
   try {
@@ -72,7 +77,8 @@ export const imageOnDockerHub = async (version: string): Promise<boolean> => {
 export const onlineVersionOf = (ctx: Ctx): string | undefined => {
   if (ctx.state.onlineVersion) return ctx.state.onlineVersion;
   const repo = onlineRepo(ctx);
-  return usesImage(mainFile(repo, 'Dockerfile'), ctx.version) ? readPackageVersion(mainFile(repo, 'package.json')) : undefined;
+  const main = fetchMain(repo);
+  return usesImage(fileAt(repo, main, 'Dockerfile'), ctx.version) ? readPackageVersion(fileAt(repo, main, 'package.json')) : undefined;
 };
 
 /** The version start.jhipster.tech is running. */
@@ -163,19 +169,21 @@ export const onlineSteps: Step[] = [
     done: ctx => {
       if (skipsOnline(ctx)) return true;
       const repo = onlineRepo(ctx);
-      if (!usesImage(mainFile(repo, 'Dockerfile'), ctx.version)) return false;
-      const version = readPackageVersion(mainFile(repo, 'package.json'));
+      const main = fetchMain(repo);
+      if (!usesImage(fileAt(repo, main, 'Dockerfile'), ctx.version)) return false;
+      const version = readPackageVersion(fileAt(repo, main, 'package.json'));
       const published = ghGet<Release[]>(`repos/${ONLINE}/releases`, { per_page: 10 }).some(r => r.tag_name === `v${version}` && !r.draft);
       if (published) ctx.state.onlineVersion = version;
       return published;
     },
     run: async ctx => {
       const repo = onlineRepo(ctx);
-      if (!isDryRun() && !usesImage(mainFile(repo, 'Dockerfile'), ctx.version)) {
+      const main = fetchMain(repo);
+      if (!isDryRun() && !usesImage(fileAt(repo, main, 'Dockerfile'), ctx.version)) {
         const pr = ctx.state.onlinePr ? ` (https://github.com/${ONLINE}/pull/${ctx.state.onlinePr})` : '';
         throw new Stopped(`jhipster-online's main doesn't use jhipster/jhipster:v${ctx.version} yet. Merge the upgrade${pr}, then run the same command.`);
       }
-      const version = isDryRun() ? 'x.y.z' : readPackageVersion(mainFile(repo, 'package.json'));
+      const version = isDryRun() ? 'x.y.z' : readPackageVersion(fileAt(repo, main, 'package.json'));
       const tag = `v${version}`;
       const draft = isDryRun() ? undefined : draftFor(ghGet<Release[]>(`repos/${ONLINE}/releases`, { per_page: 10 }), tag);
       const body = [
@@ -187,7 +195,7 @@ export const onlineSteps: Step[] = [
       if (!(await gate(`Tag ${tag} on jhipster-online's main and publish its GitHub release, which deploys ${ONLINE_URL}:\n\n${body}`, [], { skip: true }))) return skipOnline(ctx);
       if (tryRead('git', ['ls-remote', '--exit-code', '--tags', repo.remote, `refs/tags/${tag}`], { cwd: repo.dir }) === undefined) {
         // --force replaces a tag whose push failed.
-        exec('git', ['tag', '--force', tag, `${repo.remote}/main`], { cwd: repo.dir });
+        exec('git', ['tag', '--force', tag, main], { cwd: repo.dir });
         exec('git', ['push', '--quiet', repo.remote, tag], { cwd: repo.dir });
       }
       const fields = { tag_name: tag, name: tag, body, draft: false, make_latest: 'true' };
