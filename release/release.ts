@@ -15,7 +15,7 @@ import { lockState } from './lib/state.ts';
 import { formatVersion, parseVersion } from './lib/version.ts';
 import { announceSteps } from './steps/announce.ts';
 import { milestoneSteps } from './steps/milestone.ts';
-import { backgroundTasks, releasePreflight, releaseSteps } from './steps/release.ts';
+import { backgroundTasks, finishBackground, releasePreflight, releaseSteps } from './steps/release.ts';
 import { probes, verify } from './steps/verify.ts';
 import { bomOnCentral, bomVersion, preflight, voteOver, voteSteps } from './steps/vote.ts';
 
@@ -139,7 +139,8 @@ const main = async (): Promise<void> => {
   console.log(`\n${ctx.version} is released and live. The log is in ${join(ctx.dir, 'log.md')}.`);
 };
 
-main().catch(error => {
+main().catch(async error => {
+  await finishBackground();
   if (error instanceof Stopped) {
     console.log(`\n${error.message}`);
     process.exit(0);
