@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Ctx, Step } from '../lib/context.ts';
 import { Stopped, ask, gate } from '../lib/gate.ts';
-import { ghGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
+import { draftFor, ghGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
 import { exec, isDryRun, read, tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
 import { compareVersions } from '../lib/version.ts';
@@ -91,7 +91,7 @@ export const onlineVersionProblem = (answer: string, current: string): string | 
   return compareVersions(answer, current) > 0 ? undefined : `JHipster Online is at ${current} already. Enter a higher version.`;
 };
 
-type Release = { id: number; tag_name: string; draft: boolean; body: string | null; html_url: string };
+type Release = { id: number; tag_name: string; draft: boolean; body: string | null; html_url: string; author: { login: string } };
 
 /**
  * After the announcements, since generator-jhipster's CI takes about half an hour to publish the jhipster/jhipster
@@ -171,12 +171,12 @@ export const onlineSteps: Step[] = [
       }
       const version = isDryRun() ? 'x.y.z' : readPackageVersion(mainFile(repo, 'package.json'));
       const tag = `v${version}`;
-      const drafts = isDryRun() ? [] : ghGet<Release[]>(`repos/${ONLINE}/releases`, { per_page: 10 }).filter(r => r.draft);
+      const draft = isDryRun() ? undefined : draftFor(ghGet<Release[]>(`repos/${ONLINE}/releases`, { per_page: 10 }), tag);
       const body = [
         `### JHipster ${ctx.version}`,
         '',
         `JHipster Online now generates applications with JHipster ${ctx.version}. See the [JHipster ${ctx.version} release notes](${releaseUrl(ctx)}) for what's new in the generator.`,
-        ...(drafts[0]?.body ? ['', drafts[0].body] : []),
+        ...(draft?.body ? ['', draft.body] : []),
       ].join('\n');
       if (!(await gate(`Tag ${tag} on jhipster-online's main and publish its GitHub release, which deploys ${ONLINE_URL}:\n\n${body}`, [], { skip: true }))) return skipOnline(ctx);
       if (tryRead('git', ['ls-remote', '--exit-code', '--tags', repo.remote, `refs/tags/${tag}`], { cwd: repo.dir }) === undefined) {
@@ -186,7 +186,7 @@ export const onlineSteps: Step[] = [
       }
       const fields = { tag_name: tag, name: tag, body, draft: false, make_latest: 'true' };
       // Release Drafter keeps a draft of the merged PRs; publish that one rather than leave it behind.
-      if (drafts[0]) ghWrite('PATCH', `repos/${ONLINE}/releases/${drafts[0].id}`, fields);
+      if (draft) ghWrite('PATCH', `repos/${ONLINE}/releases/${draft.id}`, fields);
       else ghWrite('POST', `repos/${ONLINE}/releases`, fields);
       ctx.state.onlineVersion = version;
       saveState(ctx.state);

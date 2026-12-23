@@ -16,7 +16,7 @@ import {
 } from '../lib/constants.ts';
 import { type Ctx, type Options, type Step, markDone } from '../lib/context.ts';
 import { Stopped, ask, confirm, gate } from '../lib/gate.ts';
-import { REPO, type Item, type Milestone, type WorkflowRun, checkProblems, checkRuns, dispatchedRun, findMilestone, findRelease, findReleaseIssue, ghGet, ghTryGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
+import { REPO, type Item, type Milestone, type WorkflowRun, checkProblems, checkRuns, dispatchedRun, draftFor, findMilestone, findRelease, findReleaseIssue, ghGet, ghTryGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
 import { localDate, log } from '../lib/log.ts';
 import { exec, execInteractive, execToLog, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { markSamples, onlyApps, readSampleScript, removeSamples, sampleApps, samplesFolder, unsavedMessage, unsavedSamples, untaggedApps } from '../lib/samples.ts';
@@ -58,7 +58,11 @@ export const siteUrl = (ctx: Ctx): string => `https://www.jhipster.tech/${releas
 
 const BOM = 'jhipster/jhipster-bom';
 const REACT = 'jhipster/react-jhipster';
-type BomRelease = { id: number; tag_name: string; draft: boolean; body: string | null };
+type BomRelease = { id: number; tag_name: string; draft: boolean; body: string | null; author: { login: string } };
+
+const mergeReactPr = (pr: number): void => {
+  exec('gh', ['pr', 'merge', String(pr), '--repo', REACT, '--squash']);
+};
 
 /** The version in the title of release-please's PR, like "chore(main): release 1.2.0". */
 export const releasePrVersion = (title: string): string | undefined => /release (\d+\.\d+\.\d+)$/.exec(title)?.[1];
@@ -421,7 +425,14 @@ export const releaseSteps: Step[] = [
   {
     id: 'bom',
     title: 'Release jhipster-bom',
-    done: async ctx => !bomVersion(ctx).needsRelease || ((await bomOnCentral(bomVersion(ctx).version)) && bomPushed(bomVersion(ctx).version)),
+    done: async ctx => {
+      const { version, needsRelease } = bomVersion(ctx);
+      if (!needsRelease) return true;
+      if (!(await bomOnCentral(version)) || !bomPushed(version)) return false;
+      // The progress comment links to it, even if someone else released it.
+      ctx.state.bomVersion = version;
+      return true;
+    },
     run: async ctx => {
       const { version } = bomVersion(ctx);
       if (await bomOnCentral(version)) {
@@ -478,18 +489,18 @@ export const releaseSteps: Step[] = [
     run: async ctx => {
       const { version } = bomVersion(ctx);
       const releases = isDryRun() ? [] : ghGet<BomRelease[]>(`repos/${BOM}/releases`, { per_page: 30 });
-      const drafts = releases.filter(r => r.draft);
+      const draft = draftFor(releases, version);
       // Release Drafter keeps a draft of the merged PRs. Without one, GitHub writes the notes from the PRs since the last release.
       const file = join(ctx.dir, 'jhipster-bom-release.md');
       // A rerun keeps your edits.
       if (!existsSync(file)) {
-        const body = drafts[0]?.body || (isDryRun() ? '' : (ghWrite<{ body: string }>('POST', `repos/${BOM}/releases/generate-notes`, { tag_name: version })?.body ?? ''));
+        const body = draft?.body || (isDryRun() ? '' : (ghWrite<{ body: string }>('POST', `repos/${BOM}/releases/generate-notes`, { tag_name: version })?.body ?? ''));
         writeFileSync(file, body);
       }
       await gate(`Publish the jhipster-bom ${version} GitHub release, with the notes in ${file}.`, [file]);
       const latest = isLatest(version, releases.filter(r => !r.draft).map(r => r.tag_name));
       const fields = { tag_name: version, name: version, body: readFileSync(file, 'utf8'), draft: false, prerelease: isPrerelease(version), make_latest: String(latest) };
-      if (drafts[0]) ghWrite('PATCH', `repos/${BOM}/releases/${drafts[0].id}`, fields);
+      if (draft) ghWrite('PATCH', `repos/${BOM}/releases/${draft.id}`, fields);
       else ghWrite('POST', `repos/${BOM}/releases`, fields);
     },
   },
@@ -512,11 +523,17 @@ export const releaseSteps: Step[] = [
         }
         // It's usually released on its own, outside JHipster releases, but generated apps may need what's on main.
         if (!(await gate(`react-jhipster ${version} is ready to release: ${pr.url}\nMerge that PR, which publishes it to npm, so ${ctx.version} uses it? Skip if it doesn't need a release.`, [], { skip: true }))) return;
-        exec('gh', ['pr', 'merge', String(pr.number), '--repo', REACT, '--squash']);
-        if (isDryRun()) return;
+        if (isDryRun()) {
+          mergeReactPr(pr.number);
+          return;
+        }
+        // Saved before merging, so a rerun waits for this version whatever happens in between.
         ctx.state.reactJhipsterVersion = version;
+        ctx.state.reactJhipsterPr = pr.number;
         saveState(ctx.state);
       }
+      const { reactJhipsterPr } = ctx.state;
+      if (reactJhipsterPr && read('gh', ['pr', 'view', String(reactJhipsterPr), '--repo', REACT, '--json', 'state', '--jq', '.state']) === 'OPEN') mergeReactPr(reactJhipsterPr);
       const version = ctx.state.reactJhipsterVersion;
       console.log(`  Checking npm every 30 seconds for react-jhipster ${version}, for up to 30 minutes.`);
       for (let i = 0; i < 60; i++) {

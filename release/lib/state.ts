@@ -39,6 +39,8 @@ export type State = {
   invoiceAmount?: string;
   /** The react-jhipster version released with this release, and the GitHub reference the generator used before, to restore. */
   reactJhipsterVersion?: string;
+  /** react-jhipster's release PR, which publishes that version. */
+  reactJhipsterPr?: number;
   reactJhipsterRef?: string;
   /** JHipster Online's version for this release, once it's published, and its upgrade PR if main refused the push. */
   onlineVersion?: string;

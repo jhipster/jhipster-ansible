@@ -7,7 +7,7 @@ import { untaggedApps } from '../lib/samples.ts';
 import { exec, tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
 import { liveOnlineVersion, onlineVersionOf, skipsOnline } from './online.ts';
-import { distTag, siteUrl } from './release.ts';
+import { distTag, releaseSteps, siteUrl } from './release.ts';
 
 /** A check that something is live. id names it in the progress comment, whose item stays pending until it passes. */
 export type Probe = { name: string; id?: string; check: () => Promise<boolean> | boolean };
@@ -60,7 +60,11 @@ export const probes = (ctx: Ctx): Probe[] => [
   ...(ctx.state.nextReleaseSkipped ? [] : [{
     name: `"Prepare for next release" on ${ctx.branch}`,
     id: 'next-release',
-    check: () => !ctx.state.nextReleasePr || tryRead('gh', ['pr', 'view', String(ctx.state.nextReleasePr), '--repo', REPO, '--json', 'state', '--jq', '.state']) === 'MERGED',
+    check: () => {
+      const { nextReleasePr: pr, nextReleaseCommit } = ctx.state;
+      if (pr) return tryRead('gh', ['pr', 'view', String(pr), '--repo', REPO, '--json', 'state', '--jq', '.state']) === 'MERGED';
+      return nextReleaseCommit !== undefined || releaseSteps.find(step => step.id === 'next-release')!.done!(ctx);
+    },
   }]),
   // JHipster Online's deploy runs when its release is published, and takes a few minutes.
   ...(skipsOnline(ctx) ? [] : [{ name: 'start.jhipster.tech', id: 'online', check: async () => {

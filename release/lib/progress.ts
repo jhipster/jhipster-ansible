@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { REPO, findReleaseIssue, ghWrite } from './gh.ts';
+import { REPO, findReleaseIssue, ghGetAll, ghWrite } from './gh.ts';
 import { isDryRun } from './sh.ts';
 import { type State, saveState } from './state.ts';
 
@@ -177,14 +177,20 @@ export const renderProgress = ({ version, sections: all, links = {}, done, live 
   return lines.join('\n');
 };
 
+/** Marks the comment, so a run that stopped before saving its id finds it instead of posting another. */
+const marker = '<!-- jhipster-release-progress -->';
+
 export type Comments = {
   findIssue: () => number | undefined;
+  /** The tool's comment on the issue, if there is one. */
+  find: (issue: number) => number | undefined;
   create: (issue: number, body: string) => number;
   update: (id: number, body: string) => void;
 };
 
 export const issueComments = (ctx: { version: string; state: State }): Comments => ({
   findIssue: () => findReleaseIssue(ctx.version, ctx.state.issue)?.number,
+  find: issue => ghGetAll<{ id: number; body: string }>(`repos/${REPO}/issues/${issue}/comments`).find(comment => comment.body.includes(marker))?.id,
   create: (issue, body) => ghWrite<{ id: number }>('POST', `repos/${REPO}/issues/${issue}/comments`, { body })!.id,
   update: (id, body) => {
     ghWrite('PATCH', `repos/${REPO}/issues/comments/${id}`, { body });
@@ -195,8 +201,9 @@ export const issueComments = (ctx: { version: string; state: State }): Comments 
  * Writes progress.md in the release folder, and posts it as a comment on the release issue once there is one. Later
  * calls, from this run or the next, edit that same comment, whose id is kept in the state file. A dry run only writes the file.
  */
-export const postProgress = (ctx: { state: State; dir: string }, body: string, comments: Comments): void => {
-  writeFileSync(join(ctx.dir, 'progress.md'), body);
+export const postProgress = (ctx: { state: State; dir: string }, text: string, comments: Comments): void => {
+  const body = `${marker}\n${text}`;
+  writeFileSync(join(ctx.dir, 'progress.md'), text);
   if (isDryRun()) return;
   if (ctx.state.progressComment) {
     comments.update(ctx.state.progressComment, body);
@@ -205,6 +212,8 @@ export const postProgress = (ctx: { state: State; dir: string }, body: string, c
   if (!ctx.state.done['issue']) return;
   const issue = comments.findIssue();
   if (!issue) return;
-  ctx.state.progressComment = comments.create(issue, body);
+  const existing = comments.find(issue);
+  if (existing) comments.update(existing, body);
+  ctx.state.progressComment = existing ?? comments.create(issue, body);
   saveState(ctx.state);
 };

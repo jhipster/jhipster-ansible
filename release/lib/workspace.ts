@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { GENERATOR_CONSTANTS, REACT_PACKAGE } from './constants.ts';
+import { BUILD_MATRIX_CONSTANTS, GENERATOR_CONSTANTS, REACT_PACKAGE } from './constants.ts';
 import type { Check } from './credentials.ts';
 import type { Os } from './platform.ts';
 import { read, tryRead } from './sh.ts';
@@ -61,7 +61,13 @@ export const isPrepareCommit = (dir: string, commit: string, version: string): b
   const [sha, ...subject] = commit.split(' ');
   if (subject.join(' ') !== `Prepare for ${version} release`) return false;
   const files = read('git', ['show', '--name-only', '--format=', sha], { cwd: dir }).split('\n').filter(Boolean);
-  return files.every(file => file === GENERATOR_CONSTANTS || file === REACT_PACKAGE || file.startsWith('.blueprint/github-build-matrix/'));
+  const snapshots = /^\.blueprint\/github-build-matrix\/.*__snapshots__\//;
+  // Outside the snapshots, only the versions it switches can change, or an amended commit would go out without review.
+  const edited = files.filter(file => !snapshots.test(file));
+  if (!edited.every(file => [GENERATOR_CONSTANTS, REACT_PACKAGE, BUILD_MATRIX_CONSTANTS].includes(file))) return false;
+  if (edited.length === 0) return true;
+  const changed = read('git', ['show', '--format=', '--unified=0', sha, '--', ...edited], { cwd: dir }).split('\n').filter(line => /^[-+](?![-+]{2} )/.test(line));
+  return changed.every(line => /^.\s*(export )?const (JHIPSTER_DEPENDENCIES_VERSION|FORCE_BUILD_JHIPSTER_BOM|JHIPSTER_BOM_BRANCH) = [^;]*;$|^.\s*"react-jhipster": "[^"]*",?$/.test(line));
 };
 
 /**

@@ -14,7 +14,7 @@ const { compareVersions, distTagFor, isLatest, isPrerelease, nextVersion, parseV
 const { dropUnfilled, fill, linkProblem, placeholdersLeft, sections, splitFiles, xLength, graphemes, composeUrls } = await import('./lib/text.ts');
 const { readBomBuild, readDependenciesVersion, setBomBuild, setDependenciesVersion } = await import('./lib/constants.ts');
 const { checkCentral, checkGpgOutput, checkNpmAccess, readServer } = await import('./lib/credentials.ts');
-const { checkProblems, dispatchedRun, findMilestone, searchRange, releaseItems } = await import('./lib/gh.ts');
+const { checkProblems, dispatchedRun, draftFor, findMilestone, searchRange, releaseItems } = await import('./lib/gh.ts');
 const { execInteractive, execToLog } = await import('./lib/sh.ts');
 const { onlyApps, removeSamples, sampleApps, unsavedSamples, untaggedApps, markSamples } = await import('./lib/samples.ts');
 const { postOn, previewResult, waitForPreview } = await import('./lib/site.ts');
@@ -33,7 +33,7 @@ const { milestoneSteps } = await import('./steps/milestone.ts');
 const { announceSteps } = await import('./steps/announce.ts');
 const { backgroundTasks, checkApproved, checkBom, optionArgs, pushBom, releasePrVersion, releaseSteps } = await import('./steps/release.ts');
 const { runSteps } = await import('./lib/context.ts');
-const { isIn, onTopOf } = await import('./lib/worktree.ts');
+const { checkOverwrite, isIn, onTopOf } = await import('./lib/worktree.ts');
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv, stdio: 'pipe' });
@@ -473,6 +473,46 @@ describe('release commits', () => {
     assert.equal(await step('next-release').done!(ctx), false, 'now it uses the released bom');
     assert.equal(onTopOf(dir, 'upstream/main', 'upstream/main'), git(dir, 'rev-parse', 'upstream/main').toString().trim());
   });
+  it("replaces the PR branch of an earlier try, but not someone else's commits", () => {
+    const dir = gitRepo('generator-jhipster');
+    const push = (): void => {
+      checkOverwrite(dir, 'upstream', 'main', 'release-next');
+      git(dir, 'push', '--quiet', '--force-with-lease', 'upstream', 'HEAD:refs/heads/release-next');
+    };
+    const commit = (message: string): void => void git(dir, 'commit', '--quiet', '--allow-empty', '--message', message);
+    commit('first try');
+    push();
+    git(dir, 'reset', '--quiet', '--hard', 'HEAD~1');
+    commit('second try');
+    push();
+    git(dir, 'push', '--quiet', 'upstream', '--delete', 'release-next');
+    git(dir, 'update-ref', 'refs/remotes/upstream/release-next', 'HEAD~1');
+    push();
+    const other = join(dir, '..', 'reviewer');
+    git(join(dir, '..'), 'clone', '--quiet', '--branch', 'release-next', 'remote.git', other);
+    execFileSync('git', ['commit', '--quiet', '--allow-empty', '--message', 'review fix'], { cwd: other, env: { ...gitEnv, GIT_AUTHOR_EMAIL: 'reviewer@example.com' } });
+    git(other, 'push', '--quiet');
+    assert.throws(push, /release-next has commits by someone else: \w+ review fix/);
+  });
+  it('publishes the draft for its tag or from Release Drafter, not another one', () => {
+    const release = (tag_name: string, login: string, draft = true) => ({ tag_name, draft, author: { login } });
+    const drafter = release('v2.45.3', 'github-actions[bot]');
+    assert.equal(draftFor([release('v3.0.0', 'someone'), drafter], 'v2.46.0'), drafter);
+    assert.equal(draftFor([drafter, release('v2.46.0', 'someone')], 'v2.46.0')?.author.login, 'someone');
+    assert.equal(draftFor([release('v3.0.0', 'someone'), release('v2.45.2', 'github-actions[bot]', false)], 'v2.46.0'), undefined);
+  });
+  it("doesn't report the next version as prepared when its push failed", async () => {
+    const { dir, ctx, commit } = generator('2.0.0-SNAPSHOT', true);
+    commit('Release v2.0.0', '2.0.0', false);
+    git(dir, 'tag', 'v2.0.0');
+    git(dir, 'push', '--quiet', 'upstream', 'main');
+    Object.assign(ctx.options, { distTag: 'beta' });
+    const probe = probes(ctx).find(p => p.id === 'next-release')!;
+    assert.equal(await probe.check(), false);
+    commit('Prepare for next release', '2.0.0', true);
+    git(dir, 'push', '--quiet', 'upstream', 'main');
+    assert.equal(await probe.check(), true);
+  });
   it('leaves "Prepare for next release" out of the comment and the final checks when you skip it', () => {
     const body = renderProgress({ version: '1.2.3', sections: progressSections, done: { 'next-release': 'x' }, active: [], skipped: ['next-release'], now: new Date() });
     assert.doesNotMatch(body, /Prepare for next release/);
@@ -730,11 +770,13 @@ describe('progress comment', () => {
   });
   it('posts one comment once the release issue exists, then edits it, even from the next run', () => {
     const calls: string[] = [];
-    const found: { issue?: number } = {};
+    const found: { issue?: number; comment?: number } = {};
+    const text = (body: string): string => body.replace('<!-- jhipster-release-progress -->\n', '');
     const comments = {
       findIssue: () => found.issue,
-      create: (n: number, body: string) => (calls.push(`create #${n} ${body}`), 4242),
-      update: (id: number, body: string) => void calls.push(`update ${id} ${body}`),
+      find: () => found.comment,
+      create: (n: number, body: string) => (calls.push(`create #${n} ${text(body)}`), 4242),
+      update: (id: number, body: string) => void calls.push(`update ${id} ${text(body)}`),
     };
     const dir = mkdtempSync(join(tmpdir(), 'progress-'));
     const ctx = { state: loadState('1.2.5', 'main'), dir };
@@ -747,8 +789,14 @@ describe('progress comment', () => {
     postProgress(ctx, 'third', comments);
     const next = { state: loadState('1.2.5', 'main'), dir };
     postProgress(next, 'fourth', comments);
+    // A run that stopped after posting, but before saving the comment's id.
+    found.comment = 77;
+    const interrupted = { state: { ...loadState('1.2.5', 'main'), version: '1.2.4', progressComment: undefined }, dir };
+    postProgress(interrupted, 'fifth', comments);
+    assert.equal(calls.pop(), 'update 77 fifth');
+    assert.equal(interrupted.state.progressComment, 77);
     assert.deepEqual(calls, ['create #17 third', 'update 4242 fourth']);
-    assert.equal(readFileSync(join(dir, 'progress.md'), 'utf8'), 'fourth');
+    assert.equal(readFileSync(join(dir, 'progress.md'), 'utf8'), 'fifth');
   });
   it('reports each step as it starts and finishes, and clears a failed one', async () => {
     const seen: string[] = [];
@@ -897,6 +945,13 @@ describe('workspace checks', () => {
     writeFileSync(join(dir, 'generators', 'generator-constants.ts'), "export const JHIPSTER_DEPENDENCIES_VERSION = '1.0.0';\n");
     git(dir, 'commit', '--quiet', '--all', '--message', 'Prepare for 1.0.0 release');
     assert.deepEqual(unpushedCommits(dir, 'upstream', 'main', 'v1.0.0'), []);
+
+    writeFileSync(join(dir, 'generators', 'generator-constants.ts'), "export const JHIPSTER_DEPENDENCIES_VERSION = '1.0.0';\nexport const OTHER = true;\n");
+    git(dir, 'commit', '--quiet', '--all', '--amend', '--no-edit');
+    assert.equal(unpushedCommits(dir, 'upstream', 'main', 'v1.0.0').length, 1, 'amended with something else');
+    git(dir, 'reset', '--quiet', '--hard', 'HEAD~1');
+    writeFileSync(join(dir, 'generators', 'generator-constants.ts'), "export const JHIPSTER_DEPENDENCIES_VERSION = '1.0.0';\n");
+    git(dir, 'commit', '--quiet', '--all', '--message', 'Prepare for 1.0.0 release');
 
     writeFileSync(join(dir, 'README.md'), 'changed\n');
     git(dir, 'add', 'README.md');

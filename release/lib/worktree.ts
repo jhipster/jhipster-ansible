@@ -48,6 +48,19 @@ export const onTopOf = (dir: string, branch: string, commit: string): string => 
   }
 };
 
+/** A rerun replaces the PR branch of the last try, but not when someone else pushed to it. */
+export const checkOverwrite = (dir: string, remote: string, base: string, branch: string): void => {
+  const fetched = tryRead('git', ['fetch', '--quiet', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`, base], { cwd: dir });
+  if (fetched === undefined) {
+    // Not there, or not anymore: forget where it was, or the lease on the push expects it.
+    tryRead('git', ['update-ref', '-d', `refs/remotes/${remote}/${branch}`], { cwd: dir });
+    return;
+  }
+  const me = read('git', ['config', 'user.email'], { cwd: dir });
+  const others = read('git', ['log', '--format=%h %s%x09%ae', `${remote}/${branch}`, '--not', `${remote}/${base}`], { cwd: dir }).split('\n').filter(line => line && !line.endsWith(`\t${me}`));
+  if (others.length > 0) throw new Error(`${branch} has commits by someone else: ${others.map(line => line.split('\t')[0]).join('; ')}. Merge its PR, or delete the branch, then run the same command again.`);
+};
+
 /** What a push produced: the commit on the branch, or the PR opened when the branch refused it. */
 export type Pushed = { commit?: string; pr?: number };
 
@@ -67,7 +80,8 @@ export const pushOrOpenPr = (
     console.log(`  ${base} refused the push, so opening a PR instead: ${(error as Error).message.split('\n')[0]}`);
   }
   const branch = `release-${ctx.version}-${name}`;
-  exec('git', ['push', '--quiet', '--force', repo.remote, `${commit}:refs/heads/${branch}`], { cwd: dir });
+  checkOverwrite(dir, repo.remote, base, branch);
+  exec('git', ['push', '--quiet', '--force-with-lease', repo.remote, `${commit}:refs/heads/${branch}`], { cwd: dir });
   // A rerun after a failure finds the PR from the last try, and `gh pr create` refuses to open a second one.
   const existing = read('gh', ['pr', 'list', '--repo', repo.slug, '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url']);
   const url = existing || exec('gh', ['pr', 'create', '--repo', repo.slug, '--base', base, '--head', branch, '--title', title, '--body', body]);
