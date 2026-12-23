@@ -540,8 +540,13 @@ describe('release commits', () => {
     git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Release 1.0.0');
     git(dir, 'tag', '1.0.0');
     git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'Change version for development');
+    const released = git(dir, 'rev-parse', 'HEAD').toString().trim();
     git(dir, 'checkout', '--quiet', '1.0.0');
     mergeElsewhere(dir);
+    git(dir, 'update-ref', 'refs/heads/main', 'upstream/main');
+    assert.throws(() => pushBom(ctx, '1.0.0'), /main doesn't have the commit tagged 1\.0\.0/);
+    assert.equal(git(dir, 'ls-remote', '--tags', 'upstream').toString(), '');
+    git(dir, 'update-ref', 'refs/heads/main', released);
     pushBom(ctx, '1.0.0');
     git(dir, 'fetch', '--quiet', 'upstream');
     assert.ok(isIn(dir, '1.0.0', 'upstream/main') && isIn(dir, 'main', 'upstream/main'));

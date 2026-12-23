@@ -26,6 +26,8 @@ export type State = {
   distTag?: string;
   /** The documentation archive deployment the final checks reran, which they do once. */
   archiveRerun?: number;
+  /** You chose to remove unused Docker images. */
+  docker?: boolean;
   /** The tagged commit you approved for pushing and publishing. */
   approved?: string;
   /** The "Prepare for next release" commit pushed after the release, or its PR when the branch only takes PRs. */
@@ -105,7 +107,8 @@ export const lockState = async (version: string, pause: () => Promise<unknown> =
   const owner = (file: string): number | undefined => {
     try {
       return Number(readFileSync(file, 'utf8'));
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return undefined;
     }
   };

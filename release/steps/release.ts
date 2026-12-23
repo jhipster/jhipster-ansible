@@ -20,6 +20,7 @@ import { REPO, type Item, type Milestone, type WorkflowRun, checkProblems, check
 import { localDate, log } from '../lib/log.ts';
 import { exec, execInteractive, execToLog, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { markSamples, onlyApps, readSampleScript, removeSamples, sampleApps, samplesFolder, unsavedMessage, unsavedSamples, untaggedApps } from '../lib/samples.ts';
+import { quote } from '../lib/schedule.ts';
 import { SITE, closedMessage, postOn, sitePr, waitForPreview } from '../lib/site.ts';
 import { saveState } from '../lib/state.ts';
 import { fill } from '../lib/text.ts';
@@ -142,8 +143,10 @@ export const pushBom = (ctx: Ctx, version: string): void => {
     throw new Error(`jhipster-bom ${version} is on Maven Central, but ${dir} doesn't have its tag. Push the tag and main from the machine that released it, then run the same command again.`);
   }
   exec('git', ['fetch', '--quiet', 'upstream', 'main'], { cwd: dir });
+  const main = onTopOf(dir, 'upstream/main', 'refs/heads/main');
+  if (!isIn(dir, version, main)) throw new Error(`${dir}'s main doesn't have the commit tagged ${version}. Merge the tag into main there, then run the same command again.`);
   exec('git', ['push', '--quiet', 'upstream', `refs/tags/${version}`], { cwd: dir });
-  exec('git', ['push', '--quiet', 'upstream', `${onTopOf(dir, 'upstream/main', 'refs/heads/main')}:refs/heads/main`], { cwd: dir });
+  exec('git', ['push', '--quiet', 'upstream', `${main}:refs/heads/main`], { cwd: dir });
 };
 
 /** Refuses a release whose apps couldn't build, because its jhipster-bom isn't on Maven Central. */
@@ -322,7 +325,7 @@ export const backgroundTasks: Record<string, Step> = {
       // Generate with the tagged checkout instead of the npm package, which npm keeps "Validating" for about 12 minutes.
       const bin = join(ctx.dir, 'bin');
       mkdirSync(bin, { recursive: true });
-      writeFileSync(join(bin, 'jhipster'), `#!/bin/sh\nexec node '${join(ctx.generatorDir, 'bin', 'jhipster.cjs')}' "$@"\n`, { mode: 0o755 });
+      writeFileSync(join(bin, 'jhipster'), `#!/bin/sh\nexec node ${quote(join(ctx.generatorDir, 'bin', 'jhipster.cjs'))} "$@"\n`, { mode: 0o755 });
       const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
       const automated = join(ctx.githubFolder, 'jhipster-automated-samples');
       const samples = samplesFolder(ctx.githubFolder);
@@ -591,6 +594,8 @@ export const releaseSteps: Step[] = [
     title: 'Start the site, archive, samples and Docker tasks',
     run: async ctx => {
       const docker = await confirm('Also remove the Docker images that no container uses?');
+      ctx.state.docker = docker;
+      saveState(ctx.state);
       for (const id of ['site', 'archive', 'samples', ...(docker ? ['docker'] : [])]) await startTask(ctx, id);
     },
   },
@@ -711,7 +716,7 @@ export const releaseSteps: Step[] = [
     title: 'Wait for the background tasks',
     run: async ctx => {
       // After a failure or an interrupted run, restart the tasks that haven't finished.
-      for (const id of ['site', 'archive', 'samples']) {
+      for (const id of ['site', 'archive', 'samples', ...(ctx.state.docker ? ['docker'] : [])]) {
         if (!running.has(id)) await startTask(ctx, id);
       }
       const results = await Promise.allSettled(running.values());

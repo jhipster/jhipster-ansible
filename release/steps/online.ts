@@ -103,6 +103,7 @@ export const onlineSteps: Step[] = [
     title: 'Wait for the jhipster/jhipster Docker image',
     done: async ctx => skipsOnline(ctx) || (await imageOnDockerHub(ctx.version)),
     run: async ctx => {
+      if (!(await gate(`Once the jhipster/jhipster:v${ctx.version} image is on Docker Hub, which takes about half an hour, release JHipster Online with it? Skip to leave JHipster Online as it is.`, [], { skip: true }))) return skipOnline(ctx);
       if (isDryRun()) {
         console.log(`  [dry-run] would wait for jhipster/jhipster:v${ctx.version} on Docker Hub`);
         return;
@@ -140,7 +141,12 @@ export const onlineSteps: Step[] = [
           merge: 'merge',
           edit: dir => [
             editFile(dir, 'Dockerfile', text => setBaseImage(text, ctx.version)),
-            editFile(dir, 'package.json', text => setPackageVersion(text, next)),
+            editFile(dir, 'package.json', text => {
+              // main can have moved since you chose the version.
+              const problem = onlineVersionProblem(next, readPackageVersion(text));
+              if (problem) throw new Error(`${problem} Run the same command again to choose one.`);
+              return setPackageVersion(text, next);
+            }),
             editFile(dir, 'pom.xml', text => setPomVersion(text, next)),
           ],
         },
