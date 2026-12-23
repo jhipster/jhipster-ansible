@@ -10,6 +10,8 @@ const readPr = (pr: number): SitePr => JSON.parse(read('gh', ['pr', 'view', Stri
 
 export const sitePr = readPr;
 
+export const closedMessage = (pr: number): string => `https://github.com/${SITE}/pull/${pr} was closed without merging it. Reopen it, then run the same command again.`;
+
 /** Netlify's deploy preview, which builds the site: pending until it's reported for the commit that was just pushed. */
 export const previewResult = (pr: SitePr, head: string): 'pending' | 'passed' | 'failed' => {
   const preview = pr.headRefOid === head ? pr.statusCheckRollup.find(check => check.context?.endsWith('/deploy-preview')) : undefined;
@@ -19,12 +21,16 @@ export const previewResult = (pr: SitePr, head: string): 'pending' | 'passed' | 
 
 /**
  * Waits up to 30 minutes for the deploy preview. The branch has no required checks, which `gh pr checks --required`
- * treats as a failure, and "Test deployment" can wait in the Actions queue for a long time.
+ * treats as a failure, and "Test deployment" can wait in the Actions queue for a long time. Returns false when someone
+ * merged the PR in the meantime.
  */
-export const waitForPreview = async (pr: number, head: string, get = readPr, pause: () => Promise<unknown> = () => sleep(20_000)): Promise<void> => {
+export const waitForPreview = async (pr: number, head: string, get = readPr, pause: () => Promise<unknown> = () => sleep(20_000)): Promise<boolean> => {
   for (let i = 0; i < 90; i++) {
-    const result = previewResult(get(pr), head);
-    if (result === 'passed') return;
+    const current = get(pr);
+    if (current.state === 'MERGED') return false;
+    if (current.state === 'CLOSED') throw new Error(closedMessage(pr));
+    const result = previewResult(current, head);
+    if (result === 'passed') return true;
     if (result === 'failed') throw new Error(`The Netlify preview of https://github.com/${SITE}/pull/${pr} failed. Fix the post, then run the same command again.`);
     await pause();
   }

@@ -26,14 +26,17 @@ const marker = '.jhipster-release';
 
 /** What would be lost if the samples folder were deleted: anything but the sample apps, and work in them that isn't on GitHub. */
 export const unsavedSamples = (samples: string, apps: string[], version: string): string[] => {
+  if (!existsSync(samples)) return [];
   // The clones this release made have half-generated files after a failure.
-  if (!existsSync(samples) || tryRead('cat', [join(samples, marker)]) === version) return [];
+  const ours = tryRead('cat', [join(samples, marker)]) === version;
   return readdirSync(samples)
     .filter(name => name !== '.DS_Store' && name !== marker)
     .filter(name => {
       if (!apps.includes(name)) return true;
+      if (ours) return false;
       const cwd = join(samples, name);
-      return tryRead('git', ['status', '--porcelain'], { cwd }) !== '' || tryRead('git', ['log', '--branches', '--not', '--remotes', '--format=%h'], { cwd }) !== '';
+      const reads = [['status', '--porcelain'], ['log', 'HEAD', '--branches', '--not', '--remotes', '--format=%h'], ['stash', 'list']];
+      return reads.some(args => tryRead('git', args, { cwd }) !== '');
     });
 };
 
@@ -49,5 +52,5 @@ export const removeSamples = (samples: string, apps: string[], version: string):
 export const unsavedMessage = (samples: string, unsaved: string[]): string =>
   `The release deletes ${samples} and clones the sample apps there again, but these aren't on GitHub: ${unsaved.join(', ')}. Move them somewhere else, or push them.`;
 
-/** Marks the clones as this release's, so a retry can delete them. */
+/** Marks the sample app clones as this release's, so a retry can delete them. */
 export const markSamples = (samples: string, version: string): void => writeFileSync(join(samples, marker), version);

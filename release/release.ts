@@ -98,7 +98,7 @@ const status = async (ctx: Ctx): Promise<void> => {
 };
 
 const main = async (): Promise<void> => {
-  if (command === undefined || command === 'milestone') await lockState(version);
+  if (command === undefined || command === 'milestone' || command === 'verify') await lockState(version);
   const ctx = createContext(version, {
     branch: values.branch,
     githubFolder: values['github-folder'],
