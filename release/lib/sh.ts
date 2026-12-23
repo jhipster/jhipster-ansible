@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { createWriteStream } from 'node:fs';
+import { closeSync, openSync } from 'node:fs';
 
 import { type Command, clipboardCommand, clipboardHint, detectOs, findOnPath, openCommand } from './platform.ts';
 
@@ -51,22 +51,21 @@ export const execInteractive = (cmd: string, args: string[], options: RunOptions
   if (result.status !== 0) throw new Error(`${show(cmd, args)} failed (exit ${result.status})`);
 };
 
-/** Runs a changing command in the background, writing its output to a log file. Resolves when it exits successfully. */
-export const execToLog = (cmd: string, args: string[], logFile: string, options: RunOptions = {}): Promise<void> => {
+/**
+ * Runs a changing command in the background, writing its output to a log file. Resolves when it exits successfully.
+ * The command writes to the file itself: with a pipe, it would stop whenever this process is busy in a spawnSync, like publishing.
+ */
+export const execToLog = (cmd: string, args: string[], logFile: string, options: Omit<RunOptions, 'input'> = {}): Promise<void> => {
   if (dryRun) {
     console.log(`  [dry-run] ${options.cwd ? `(in ${options.cwd}) ` : ''}${show(cmd, args)} > ${logFile}`);
     return Promise.resolve();
   }
   return new Promise((resolve, reject) => {
-    const out = createWriteStream(logFile, { flags: 'a' });
-    const child = spawn(cmd, args, { cwd: options.cwd, env: options.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'] });
-    if (options.input) child.stdin.write(options.input);
-    child.stdin.end();
-    child.stdout.pipe(out);
-    child.stderr.pipe(out);
+    const out = openSync(logFile, 'a');
+    const child = spawn(cmd, args, { cwd: options.cwd, env: options.env ?? process.env, stdio: ['ignore', out, out] });
+    closeSync(out);
     child.on('error', reject);
     child.on('close', code => {
-      out.end();
       if (code === 0) resolve();
       else reject(new Error(`${show(cmd, args)} failed (exit ${code}), see ${logFile}`));
     });

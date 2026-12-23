@@ -1,9 +1,9 @@
 ---
-- name: Create the folder {{ github_folder }}
+# No mode, so a folder you already have keeps its permissions.
+- name: Create the folder {{ github_folder }} # noqa: risky-file-permissions
   ansible.builtin.file:
     path: "{{ github_folder }}"
     state: directory
-    mode: "0755"
 
 # Each fork is cloned at its default branch, which differs between repositories (main, gh-pages, master, v9).
 - name: Clone your fork of {{ clone_fork_repository }} # noqa: latest[git]
@@ -18,6 +18,8 @@
   ansible.builtin.command: git remote add upstream {{ github_baseurl }}{{ clone_fork_upstream }}/{{ clone_fork_repository }}.git
   args:
     chdir: "{{ github_folder }}/{{ clone_fork_repository }}"
+  environment:
+    LC_ALL: C # failed_when needs the message in English
   register: clone_fork_add_upstream
   changed_when: clone_fork_add_upstream.rc == 0
   failed_when: clone_fork_add_upstream.rc != 0 and 'already exists' not in clone_fork_add_upstream.stderr

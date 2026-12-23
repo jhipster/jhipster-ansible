@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Ctx } from '../lib/context.ts';
-import { REPO, ghGet, ghTryGet } from '../lib/gh.ts';
+import { REPO, ghGet } from '../lib/gh.ts';
 import { log } from '../lib/log.ts';
+import { untaggedApps } from '../lib/samples.ts';
 import { tryRead } from '../lib/sh.ts';
 import { liveOnlineVersion } from './online.ts';
 import { distTag, siteUrl } from './release.ts';
@@ -48,7 +49,7 @@ export const probes = (ctx: Ctx): Probe[] => [
       return false;
     },
   },
-  { name: 'sample apps tagged', id: 'samples', check: () => ghTryGet(`repos/jhipster/jhipster-sample-app/git/ref/tags/${ctx.tag}`) !== undefined },
+  { name: 'sample apps tagged', id: 'samples', check: () => untaggedApps(ctx.githubFolder, ctx.tag).length === 0 },
   // JHipster Online's deploy runs when its release is published, and takes a few minutes.
   ...(ctx.prerelease ? [] : [{ name: 'start.jhipster.tech', id: 'online', check: async () => ctx.state.onlineVersion !== undefined && (await liveOnlineVersion()) === ctx.state.onlineVersion }]),
 ];
