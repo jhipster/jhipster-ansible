@@ -7,7 +7,7 @@ import { REPO, findReleaseIssue } from '../lib/gh.ts';
 import { log } from '../lib/log.ts';
 import { copyToClipboard, exec, isDryRun, open, tryRead } from '../lib/sh.ts';
 import { postedLinks, recordLinks, saveState } from '../lib/state.ts';
-import { composeUrls, fill, graphemes, linkProblem, sections, template, xLength } from '../lib/text.ts';
+import { composeUrls, dropUnfilled, fill, graphemes, linkProblem, sections, template, xLength } from '../lib/text.ts';
 import { finalValues, releaseUrl, siteUrl } from './release.ts';
 import { probes, verify } from './verify.ts';
 
@@ -24,7 +24,7 @@ export const announceSteps: Step[] = [
   {
     id: 'announce',
     title: 'Open the announcements for you to post',
-    done: ctx => ctx.state.links?.bluesky !== undefined,
+    done: ctx => ctx.state.links !== undefined,
     run: async ctx => {
       const file = join(ctx.dir, 'announcements-final.md');
       writeFileSync(file, fill(readFileSync(join(ctx.dir, 'announcements.md'), 'utf8'), finalValues(ctx)));
@@ -40,14 +40,15 @@ export const announceSteps: Step[] = [
       const posted = postedLinks();
       const links: Record<string, string> = {};
       for (const network of ['linkedin', 'x', 'bluesky']) {
-        links[network] = await ask(`Link to your ${network === 'x' ? 'X' : network === 'linkedin' ? 'LinkedIn' : 'Bluesky'} post:`, `https://example.com/${network}`, answer =>
-          isDryRun() ? undefined : linkProblem(network, answer, posted),
+        const link = await ask(`Link to your ${network === 'x' ? 'X' : network === 'linkedin' ? 'LinkedIn' : 'Bluesky'} post (Enter if you didn't post there):`, `https://example.com/${network}`, answer =>
+          isDryRun() || answer === '' ? undefined : linkProblem(network, answer, posted),
         );
+        if (link) links[network] = link;
       }
       ctx.state.links = links;
       saveState(ctx.state);
       recordLinks(ctx.version, Object.values(links));
-      log(ctx.version, 'manual', `Posted: LinkedIn ${links.linkedin}, X ${links.x}, Bluesky ${links.bluesky}`);
+      log(ctx.version, 'manual', `Posted: ${Object.values(links).join(', ') || 'nowhere'}`);
     },
   },
   {
@@ -57,7 +58,7 @@ export const announceSteps: Step[] = [
       const file = join(ctx.dir, 'followup-email.md');
       writeFileSync(
         file,
-        fill(template('followup-email.md'), {
+        dropUnfilled(fill(template('followup-email.md'), {
           VERSION: ctx.version,
           RELEASE_URL: releaseUrl(ctx),
           SITE_URL: siteUrl(ctx),
@@ -65,7 +66,7 @@ export const announceSteps: Step[] = [
           X: ctx.state.links?.x,
           BLUESKY: ctx.state.links?.bluesky,
           NAME: firstName(),
-        }),
+        })),
       );
       await gate(`The reply is in ${file}. Next, it's copied to your clipboard and the VOTE thread opens.`, [file]);
       copyToClipboard(readFileSync(file, 'utf8'));
@@ -84,7 +85,7 @@ export const announceSteps: Step[] = [
       ctx.state.invoiceAmount = amount || '500';
       saveState(ctx.state);
       // The bounty labels go on after the issue is closed: on an open issue they attract drive-by PRs.
-      const issue = findReleaseIssue(ctx.version);
+      const issue = findReleaseIssue(ctx.version, ctx.state.issue);
       if (issue) {
         exec('gh', ['issue', 'edit', String(issue.number), '--repo', REPO, '--add-label', '$$ bug-bounty $$', '--add-label', `$${ctx.state.invoiceAmount}`]);
       }

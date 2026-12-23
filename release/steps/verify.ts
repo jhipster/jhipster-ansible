@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { Ctx } from '../lib/context.ts';
-import { REPO, ghGet, ghTryGet } from '../lib/gh.ts';
+import { REPO, ghGet } from '../lib/gh.ts';
 import { log } from '../lib/log.ts';
+import { untaggedApps } from '../lib/samples.ts';
 import { tryRead } from '../lib/sh.ts';
 import { distTag, siteUrl } from './release.ts';
 
@@ -44,7 +45,7 @@ export const probes = (ctx: Ctx): Probe[] => [
       return false;
     },
   },
-  { name: 'sample apps tagged', check: () => ghTryGet(`repos/jhipster/jhipster-sample-app/git/ref/tags/${ctx.tag}`) !== undefined },
+  { name: 'sample apps tagged', check: () => untaggedApps(ctx.githubFolder, ctx.tag).length === 0 },
   {
     name: '"Prepare for next release" merged',
     check: () => {

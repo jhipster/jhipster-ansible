@@ -60,6 +60,7 @@ npm run release -- 10.0.0-beta.1 --dry-run         # show every command without 
 
 **When the vote starts**, it:
 - checks your tools, your GitHub login, SSH key, Sonatype Central token, GPG key and npm setup, so an expired one turns up three days early
+- checks that you have the other clones release day needs (jhipster.github.io, documentation-archive, jhipster-automated-samples and, if it needs a release, jhipster-bom), and says how to get a missing one
 - checks that your local branch has no commits that aren't on GitHub, since those would be released without review
 - drafts the VOTE email and opens the jhipster-dev group, with the body on your clipboard; you send it and paste the thread link
 - drafts the release notes, the jhipster.tech post and the announcements for you to review
@@ -70,8 +71,9 @@ npm run release -- 10.0.0-beta.1 --dry-run         # show every command without 
 **When the vote ends**, a background job assigns the release's issues and pull requests to its milestone. That can take 20 minutes for a large release.
 
 **On release day**, it:
+- shows you any changes reviewers made to the draft release or the jhipster.github.io PR, so you can copy them into your drafts before they're published
 - tags the release and publishes it to npm
-- builds the jhipster.tech post, the documentation archive and the sample apps in the background
+- builds the jhipster.tech post, the documentation archive and the sample apps in the background; it replaces the `samples` folder next to your clones, and stops before releasing if that has anything that isn't on GitHub
 - publishes the GitHub release, then closes the release issue and the milestone
 - opens X, Bluesky and LinkedIn with the posts filled in, for you to post
 - drafts the reply to the VOTE thread for you to send, and opens Open Collective for your invoice

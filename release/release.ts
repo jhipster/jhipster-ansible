@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 // One command for a JHipster release. Run it when the vote starts, and again on release day.
 // See README.md for what each run does.
-import { mkdtempSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { type Ctx, createContext, runSteps } from './lib/context.ts';
 import { Stopped } from './lib/gate.ts';
-import { log } from './lib/log.ts';
+import { log, releasePath } from './lib/log.ts';
 import { detectOs, unsupported } from './lib/platform.ts';
 import { setDryRun } from './lib/sh.ts';
-import { parseVersion } from './lib/version.ts';
+import { lockState } from './lib/state.ts';
+import { formatVersion, parseVersion } from './lib/version.ts';
 import { announceSteps } from './steps/announce.ts';
 import { milestoneSteps } from './steps/milestone.ts';
 import { backgroundTasks, releasePreflight, releaseSteps } from './steps/release.ts';
@@ -57,20 +58,24 @@ const { values, positionals } = parseArgs({
   },
 });
 
-const [version, command, taskId] = positionals;
-if (values.help || !version) {
+const [versionArg, command, taskId] = positionals;
+if (values.help || !versionArg) {
   console.log(usage);
   process.exit(values.help ? 0 : 1);
 }
-parseVersion(version);
+// Without the v that parseVersion allows, since the tag, the issue and the state file add their own.
+const version = formatVersion(parseVersion(versionArg));
 if (values.publish !== 'actions' && values.publish !== 'local') {
   console.error('--publish must be actions or local.');
   process.exit(1);
 }
 if (values['dry-run']) {
   setDryRun(true);
-  // A dry run writes its drafts to a temporary folder, not your Desktop.
-  process.env.JHIPSTER_RELEASE_DIR ??= mkdtempSync(join(tmpdir(), `jhipster-release-${version}-`));
+  // A dry run writes its drafts to a temporary folder, not your Desktop. It starts from the drafts you already have.
+  const drafts = releasePath(version);
+  const temporary = mkdtempSync(join(tmpdir(), `jhipster-release-${version}-`));
+  if (existsSync(drafts)) cpSync(drafts, temporary, { recursive: true });
+  process.env.JHIPSTER_RELEASE_DIR = temporary;
 }
 
 const status = async (ctx: Ctx): Promise<void> => {
@@ -93,6 +98,7 @@ const status = async (ctx: Ctx): Promise<void> => {
 };
 
 const main = async (): Promise<void> => {
+  if (command === undefined || command === 'milestone') await lockState(version);
   const ctx = createContext(version, {
     branch: values.branch,
     githubFolder: values['github-folder'],

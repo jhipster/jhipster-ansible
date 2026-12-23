@@ -10,7 +10,7 @@ import { REPO, type Item, findRelease, findReleaseIssue, ghGet, ghWrite, jhipste
 import { localDate, log } from '../lib/log.ts';
 import { detectOs } from '../lib/platform.ts';
 import { scheduleMilestone } from '../lib/schedule.ts';
-import { checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } from '../lib/workspace.ts';
+import { type Clone, checkClones, checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } from '../lib/workspace.ts';
 import { copyToClipboard, exec, execInteractive, has, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
 import { fill, splitFiles, template } from '../lib/text.ts';
@@ -20,6 +20,8 @@ export const NOTES_FILES = ['github-release.md', 'site-release.mdx', 'announceme
 
 const today = (): string => localDate();
 const hash = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex');
+/** Identifies a draft release's body. GitHub can change its line endings and trailing whitespace. */
+export const notesHash = (body: string | null | undefined): string => createHash('sha256').update((body ?? '').replaceAll('\r\n', '\n').trim()).digest('hex');
 const firstName = (): string => (tryRead('git', ['config', 'user.name']) ?? '').split(' ')[0] || 'Thanks';
 
 /** The bom this release uses: the generator's constant, without -SNAPSHOT. jhipster-bom publishes jhipster-parent and jhipster-framework. */
@@ -31,6 +33,13 @@ export const bomVersion = (ctx: Ctx): { version: string; needsRelease: boolean }
 export const bomOnCentral = async (version: string): Promise<boolean> =>
   (await fetch(`https://repo1.maven.org/maven2/tech/jhipster/jhipster-framework/${version}/jhipster-framework-${version}.pom`, { method: 'HEAD' })).ok;
 
+const clones = (needsBom: boolean): Clone[] => [
+  { repo: 'jhipster.github.io' },
+  { repo: 'documentation-archive', upstream: true },
+  { repo: 'jhipster-automated-samples' },
+  ...(needsBom ? [{ repo: 'jhipster-bom', upstream: true }] : []),
+];
+
 /** Checks everything that's failed a release before: tokens, keys, logins and a clean checkout. */
 export const preflight = async (ctx: Ctx, opts: { central: boolean }): Promise<void> => {
   const os = detectOs();
@@ -40,6 +49,7 @@ export const preflight = async (ctx: Ctx, opts: { central: boolean }): Promise<v
     checkUpstream(read('git', ['remote', '-v'], { cwd: ctx.generatorDir })),
     checkUnpushed(ctx.branch, ctx.remote, unpushedCommits(ctx.generatorDir, ctx.remote, ctx.branch, ctx.tag)),
     checkExecutable(ctx.generatorDir),
+    checkClones(ctx.githubFolder, clones(opts.central)),
     ...checkGitHub(),
     checkNpm(ctx.options.publish, ctx.branch),
   ];
@@ -60,7 +70,7 @@ export const preflight = async (ctx: Ctx, opts: { central: boolean }): Promise<v
 const itemsFile = (ctx: Ctx): string => join(ctx.dir, 'items.json');
 
 export const collectItems = (ctx: Ctx): Item[] => {
-  const items = releaseItems(ctx.branch, ctx.previousDate, today());
+  const items = releaseItems(ctx.branch, ctx.previousTime, new Date().toISOString());
   writeFileSync(itemsFile(ctx), `${JSON.stringify(items, null, 2)}\n`);
   return items;
 };
@@ -78,7 +88,7 @@ export const notesValues = (ctx: Ctx, items: Item[], date: string): Record<strin
   DATE_PATH: date.replaceAll('-', '/'),
 });
 
-const plannedDate = (ctx: Ctx): string => (ctx.state.vote ? localDate(new Date(ctx.state.vote.deadline)) : today());
+export const plannedDate = (ctx: Ctx): string => (ctx.state.vote ? localDate(new Date(ctx.state.vote.deadline)) : today());
 
 const draftNotes = (ctx: Ctx, items: Item[]): void => {
   const previousNotes = join(ctx.dir, 'previous-release.md');
@@ -124,10 +134,14 @@ export const voteSteps: Step[] = [
     id: 'issue',
     title: 'Find the release issue',
     run: async ctx => {
-      if (findReleaseIssue(ctx.version)) return;
+      ctx.state.issue ??= findReleaseIssue(ctx.version)?.number;
+      if (ctx.state.issue) return saveState(ctx.state);
       const title = `Release JHipster v${ctx.version} based on the current ${ctx.branch} branch`;
       if (!(await gate(`There's no open issue titled "Release JHipster v${ctx.version}". Create "${title}"?`))) return;
-      exec('gh', ['issue', 'create', '--repo', REPO, '--title', title, '--body', `Release JHipster v${ctx.version} from the current \`${ctx.branch}\` branch.`]);
+      const url = exec('gh', ['issue', 'create', '--repo', REPO, '--title', title, '--body', `Release JHipster v${ctx.version} from the current \`${ctx.branch}\` branch.`]);
+      if (isDryRun()) return;
+      ctx.state.issue = Number(url.split('/').pop());
+      saveState(ctx.state);
     },
   },
   {
@@ -135,7 +149,8 @@ export const voteSteps: Step[] = [
     title: 'Draft the VOTE email for you to send',
     done: ctx => ctx.state.vote !== undefined,
     run: async ctx => {
-      const issue = findReleaseIssue(ctx.version);
+      const issue = findReleaseIssue(ctx.version, ctx.state.issue);
+      if (!issue && !isDryRun()) throw new Error(`There's no issue titled "Release JHipster v${ctx.version}" for the VOTE email to link to. Create it, then run the same command again.`);
       const deadline = new Date(Date.now() + 72 * 60 * 60 * 1000);
       const file = join(ctx.dir, 'vote-email.md');
       writeFileSync(
@@ -169,6 +184,8 @@ export const voteSteps: Step[] = [
       const when = new Date(ctx.state.vote.deadline);
       const ok = await gate(
         `At ${when.toLocaleString()}, a background job creates the ${ctx.version} milestone and assigns everything closed on ${ctx.branch} since ${ctx.previousTag}. If your computer is asleep then, it runs when it wakes.`,
+        [],
+        { skip: true },
       );
       if (!ok) return;
       const how = scheduleMilestone(ctx.version, ctx.branch, ctx.githubFolder, when, join(ctx.dir, 'milestone.log'));
@@ -206,6 +223,8 @@ export const voteSteps: Step[] = [
       // PATCH keeps the draft's URL; `gh release edit` changed it and broke links to it.
       if (existing) ghWrite('PATCH', `repos/${REPO}/releases/${existing.id}`, { body });
       else ghWrite('POST', `repos/${REPO}/releases`, { tag_name: ctx.tag, target_commitish: ctx.branch, name: ctx.tag, body, draft: true, prerelease: ctx.prerelease });
+      ctx.state.draftNotes = notesHash(body);
+      saveState(ctx.state);
     },
   },
   {
@@ -219,14 +238,14 @@ export const voteSteps: Step[] = [
       const remote = jhipsterRemote(main, 'jhipster.github.io');
       const dir = siteDir(ctx);
       const branch = `release-${ctx.version}`;
+      if (isDryRun()) {
+        console.log(`  [dry-run] would write ${siteFile(ctx, date)} in ${dir}, push ${branch} and open a draft PR`);
+        return;
+      }
       read('git', ['fetch', '--quiet', remote, 'main'], { cwd: main });
       if (!existsSync(dir)) read('git', ['worktree', 'add', '--quiet', '-B', branch, dir, `${remote}/main`], { cwd: main });
       const file = siteFile(ctx, date);
       const text = fill(readFileSync(join(ctx.dir, 'site-release.mdx'), 'utf8'), notesValues(ctx, items, date));
-      if (isDryRun()) {
-        console.log(`  [dry-run] would write ${file} in ${dir}, push ${branch} and open a draft PR`);
-        return;
-      }
       writeFileSync(join(dir, file), text);
       exec('npx', ['--yes', 'prettier@3.6.2', '--write', file], { cwd: dir });
       exec('git', ['add', file], { cwd: dir });
@@ -237,8 +256,9 @@ export const voteSteps: Step[] = [
       exec('git', ['push', '--quiet', '--force-with-lease', remote, `HEAD:refs/heads/${branch}`], { cwd: dir });
       const url = exec('gh', ['pr', 'create', '--repo', 'jhipster/jhipster.github.io', '--base', 'main', '--head', branch, '--draft', '--title', `Release notes for JHipster ${ctx.version}`, '--body', '']);
       ctx.state.sitePr = Number(url.split('/').pop());
+      ctx.state.siteHead = read('git', ['rev-parse', 'HEAD'], { cwd: dir });
       saveState(ctx.state);
-      const issue = findReleaseIssue(ctx.version);
+      const issue = findReleaseIssue(ctx.version, ctx.state.issue);
       if (issue) {
         const preview = `https://deploy-preview-${ctx.state.sitePr}--jhipster-site.netlify.app/${date.replaceAll('-', '/')}/jhipster-release-${ctx.version}.html`;
         exec('gh', ['issue', 'comment', String(issue.number), '--repo', REPO, '--body', `The release notes are ready for review:\n\n- GitHub: https://github.com/${REPO}/releases (draft)\n- jhipster.tech: ${url} (preview: ${preview})`]);
@@ -272,7 +292,7 @@ export const voteSteps: Step[] = [
     done: ctx => !bomVersion(ctx).needsRelease && !readBomBuild(remoteFile(ctx, BUILD_MATRIX_CONSTANTS)).force,
     run: async ctx => {
       const { version } = bomVersion(ctx);
-      if (!(await gate(`Open a PR on ${ctx.branch} that uses jhipster-bom ${version} (no source build, bom ref ${version}), with auto-merge.`))) return;
+      if (!(await gate(`Open a PR on ${ctx.branch} that uses jhipster-bom ${version} (no source build, bom ref ${version}), with auto-merge.`, [], { skip: true }))) return;
       ctx.state.prepareReleasePr = openPr(ctx, {
         name: 'prepare',
         base: ctx.branch,

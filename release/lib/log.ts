@@ -5,9 +5,14 @@ import { join } from 'node:path';
 export type Tag = 'step' | 'gate' | 'slow' | 'blocker' | 'flaky' | 'manual' | 'idea' | 'done';
 
 /** The folder with the drafts and the run log for one release: on the Desktop, or in your home folder when there's no Desktop (Linux servers, WSL). */
-export const releaseDir = (version: string): string => {
+export const releasePath = (version: string): string => {
   const desktop = join(homedir(), 'Desktop');
-  const dir = process.env.JHIPSTER_RELEASE_DIR ?? join(existsSync(desktop) ? desktop : homedir(), `jhipster-release-${version}`);
+  return process.env.JHIPSTER_RELEASE_DIR ?? join(existsSync(desktop) ? desktop : homedir(), `jhipster-release-${version}`);
+};
+
+/** The same folder, created if it doesn't exist yet. */
+export const releaseDir = (version: string): string => {
+  const dir = releasePath(version);
   mkdirSync(dir, { recursive: true });
   return dir;
 };
