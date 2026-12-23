@@ -4,5 +4,6 @@ exclude_paths:
   - .github/
   - .venv/
   - node_modules/
+  - pnpm-lock.yaml
   - release/
   - playbooks/roles/documentation_archive_prepare/docker/tmp/
