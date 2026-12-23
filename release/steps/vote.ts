@@ -170,14 +170,14 @@ export const voteSteps: Step[] = [
     run: async ctx => {
       const issue = findReleaseIssue(ctx.version, ctx.state.issue);
       if (!issue && !isDryRun()) throw new Error(`There's no issue titled "Release JHipster v${ctx.version}" for the VOTE email to link to. Create it, then run the same command again.`);
-      const deadline = new Date(Date.now() + 72 * 60 * 60 * 1000);
+      const in72Hours = (): Date => new Date(Date.now() + 72 * 60 * 60 * 1000);
       const file = join(ctx.dir, 'vote-email.md');
       writeFileSync(
         file,
         fill(template('vote-email.md'), {
           VERSION: ctx.version,
           BRANCH: ctx.branch,
-          RELEASE_DAY: `${deadline.toLocaleDateString('en-US', { weekday: 'long' })} evening`,
+          RELEASE_DAY: `${in72Hours().toLocaleDateString('en-US', { weekday: 'long' })} evening`,
           ISSUE_URL: issue ? `https://github.com/${REPO}/issues/${issue.number}` : '',
           NAME: firstName(),
         }),
@@ -190,6 +190,8 @@ export const voteSteps: Step[] = [
       const url = await ask('Paste the link to the VOTE thread:', 'https://groups.google.com/g/jhipster-dev/c/example', answer =>
         answer.startsWith('https://groups.google.com/') ? undefined : 'That should be a groups.google.com link.',
       );
+      // From now, since you've just sent it.
+      const deadline = in72Hours();
       ctx.state.vote = { url, deadline: deadline.toISOString() };
       saveState(ctx.state);
       log(ctx.version, 'manual', `VOTE email sent, ${url}. The vote ends ${deadline.toLocaleString()}.`);
@@ -273,7 +275,9 @@ export const voteSteps: Step[] = [
         exec('git', ['commit', '--quiet', '--message', `Add release notes for v${ctx.version}`], { cwd: dir });
       }
       exec('git', ['push', '--quiet', '--force-with-lease', remote, `HEAD:refs/heads/${branch}`], { cwd: dir });
-      const url = exec('gh', ['pr', 'create', '--repo', 'jhipster/jhipster.github.io', '--base', 'main', '--head', branch, '--draft', '--title', `Release notes for JHipster ${ctx.version}`, '--body', '']);
+      // A rerun after a failure finds the PR from the last try, and `gh pr create` refuses to open a second one.
+      const existing = read('gh', ['pr', 'list', '--repo', 'jhipster/jhipster.github.io', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url']);
+      const url = existing || exec('gh', ['pr', 'create', '--repo', 'jhipster/jhipster.github.io', '--base', 'main', '--head', branch, '--draft', '--title', `Release notes for JHipster ${ctx.version}`, '--body', '']);
       ctx.state.sitePr = Number(url.split('/').pop());
       ctx.state.siteHead = read('git', ['rev-parse', 'HEAD'], { cwd: dir });
       saveState(ctx.state);

@@ -4,7 +4,7 @@ import type { Ctx } from '../lib/context.ts';
 import { REPO, ghGet } from '../lib/gh.ts';
 import { log } from '../lib/log.ts';
 import { untaggedApps } from '../lib/samples.ts';
-import { tryRead } from '../lib/sh.ts';
+import { exec, tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
 import { liveOnlineVersion, onlineVersionOf, skipsOnline } from './online.ts';
 import { distTag, siteUrl } from './release.ts';
@@ -14,28 +14,34 @@ export type Probe = { name: string; id?: string; check: () => Promise<boolean> |
 
 const ok = async (url: string): Promise<boolean> => {
   try {
-    return (await fetch(url, { method: 'HEAD' })).ok;
+    return (await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(30_000) })).ok;
   } catch {
     return false;
   }
 };
 
-let archiveRerun = false;
+type ArchiveRun = { id: number; name: string; conclusion: string | null; status: string; head_commit?: { message: string } };
+
+/** The Pages deployment of this release's archive, when it failed. */
+export const failedArchiveDeploy = (runs: ArchiveRun[], tag: string): ArchiveRun | undefined => {
+  const run = runs.find(r => r.name === 'pages build and deployment' && r.head_commit?.message.split('\n')[0] === `Release ${tag}`);
+  return run?.status === 'completed' && run.conclusion === 'failure' ? run : undefined;
+};
 
 /** The documentation archive is about 4 GB, and its Pages deploy sometimes times out. Rerun it once. */
 const rerunArchiveDeploy = (ctx: Ctx): void => {
-  if (archiveRerun) return;
-  const runs = ghGet<{ workflow_runs: { id: number; conclusion: string | null; status: string }[] }>('repos/jhipster/documentation-archive/actions/runs', { per_page: 1 }).workflow_runs;
-  if (runs[0]?.status === 'completed' && runs[0].conclusion === 'failure') {
-    tryRead('gh', ['run', 'rerun', String(runs[0].id), '--repo', 'jhipster/documentation-archive', '--failed']);
-    archiveRerun = true;
-    log(ctx.version, 'flaky', `The documentation archive Pages deploy failed (run ${runs[0].id}), so it was rerun.`);
-  }
+  if (ctx.state.archiveRerun) return;
+  const run = failedArchiveDeploy(ghGet<{ workflow_runs: ArchiveRun[] }>('repos/jhipster/documentation-archive/actions/runs', { per_page: 20 }).workflow_runs, ctx.tag);
+  if (!run) return;
+  exec('gh', ['run', 'rerun', String(run.id), '--repo', 'jhipster/documentation-archive', '--failed']);
+  ctx.state.archiveRerun = run.id;
+  saveState(ctx.state);
+  log(ctx.version, 'flaky', `The documentation archive Pages deploy failed (run ${run.id}), so it was rerun.`);
 };
 
 export const probes = (ctx: Ctx): Probe[] => [
   {
-    name: `npm ${distTag(ctx)} is ${ctx.version}`,
+    name: `npm dist-tag for ${ctx.version}`,
     id: 'npm',
     check: () => tryRead('npm', ['view', 'generator-jhipster', `dist-tags.${distTag(ctx)}`]) === ctx.version,
   },
@@ -70,25 +76,27 @@ export const probes = (ctx: Ctx): Probe[] => [
 export const verify = async (
   ctx: Pick<Ctx, 'version' | 'prerelease'>,
   checks: Probe[],
-  { minutes = 120, pause = () => sleep(60_000), passed = () => undefined }: { minutes?: number; pause?: () => Promise<unknown>; passed?: (probe: Probe) => void } = {},
+  { minutes = 120, pause = () => sleep(60_000), now = Date.now, passed = () => undefined }: { minutes?: number; pause?: () => Promise<unknown>; now?: () => number; passed?: (probe: Probe) => void } = {},
 ): Promise<void> => {
   const pending = new Map(checks.map(p => [p.name, p]));
   log(ctx.version, 'step', `Checks started: ${[...pending.keys()].join(', ')}.`);
   console.log(`  Checking every minute for up to ${minutes / 60} hours. If you stop or your computer restarts, run the same command to keep checking.`);
-  for (let minute = 0; minute < minutes && pending.size > 0; minute++) {
+  const start = now();
+  while (pending.size > 0) {
     for (const [name, probe] of pending) {
       try {
         if (await probe.check()) {
           pending.delete(name);
           passed(probe);
-          log(ctx.version, 'done', `${name} (after ${minute} minutes)`);
+          log(ctx.version, 'done', `${name} (after ${Math.round((now() - start) / 60_000)} minutes)`);
           console.log(`  ✔ ${name}`);
         }
       } catch (error) {
         console.error(`${name}: ${(error as Error).message}`);
       }
     }
-    if (pending.size > 0 && minute < minutes - 1) await pause();
+    if (pending.size === 0 || now() - start >= minutes * 60_000) break;
+    await pause();
   }
   if (pending.size > 0) {
     log(ctx.version, 'blocker', `After ${minutes} minutes, still not done: ${[...pending.keys()].join(', ')}.`);

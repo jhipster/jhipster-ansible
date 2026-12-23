@@ -31,10 +31,14 @@ export const announceSteps: Step[] = [
       writeFileSync(file, fill(readFileSync(join(ctx.dir, 'announcements.md'), 'utf8'), finalValues(ctx)));
       for (;;) {
         const problems = lengthProblems(sections(readFileSync(file, 'utf8')));
-        if (problems.length === 0) break;
-        await gate(`${problems.join('\n')}\nEdit ${file} to shorten it.`, [file]);
+        if (problems.length > 0) {
+          await gate(`${problems.join('\n')}\nEdit ${file} to shorten it.`, [file]);
+          continue;
+        }
+        await gate(`Next, X, Bluesky and LinkedIn open with the posts from ${file} filled in. The LinkedIn text is also on your clipboard, in case LinkedIn drops it.`, [file]);
+        // You can edit the posts at that question too.
+        if (lengthProblems(sections(readFileSync(file, 'utf8'))).length === 0) break;
       }
-      await gate(`Next, X, Bluesky and LinkedIn open with the posts from ${file} filled in. The LinkedIn text is also on your clipboard, in case LinkedIn drops it.`, [file]);
       const posts = sections(readFileSync(file, 'utf8'));
       copyToClipboard(posts.linkedin ?? '');
       for (const url of Object.values(composeUrls(posts))) open(url);

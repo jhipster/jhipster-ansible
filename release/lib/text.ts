@@ -35,11 +35,20 @@ export const sections = (markdown: string): Record<string, string> => {
   return result;
 };
 
-/** X counts every URL as 23 characters and most emoji as 2. */
-export const xLength = (text: string): number =>
-  [...text.replace(/https?:\/\/\S+/g, 'x'.repeat(23))].reduce((n, ch) => n + ((ch.codePointAt(0) ?? 0) > 0x2000 && ch !== '\u{fe0f}' ? 2 : 1), 0);
+const split = (text: string): string[] => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text)].map(part => part.segment);
 
-export const graphemes = (text: string): number => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text)].length;
+export const graphemes = (text: string): number => split(text).length;
+
+/** The characters X counts as 1, from twitter-text's config/v3.json: Latin and other alphabets, dashes and quotes. */
+const single = [[0, 4351], [8192, 8205], [8208, 8223], [8242, 8247]];
+const emoji = new RegExp('^\\p{RGI_Emoji}$', 'v');
+
+/** X counts every URL as 23 characters, every emoji as 2, and other characters as 1 or 2. */
+export const xLength = (text: string): number =>
+  split(text.normalize('NFC').replace(/https?:\/\/\S+/g, 'x'.repeat(23))).reduce((n, part) => {
+    if (emoji.test(part)) return n + 2;
+    return n + [...part].reduce((sum, ch) => sum + (single.some(([from, to]) => ch.codePointAt(0)! >= from && ch.codePointAt(0)! <= to) ? 1 : 2), 0);
+  }, 0);
 
 export const composeUrls = (posts: Record<string, string>): Record<string, string> => ({
   x: `https://x.com/intent/post?text=${encodeURIComponent(posts.x ?? '')}`,

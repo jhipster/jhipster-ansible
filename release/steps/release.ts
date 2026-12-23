@@ -20,7 +20,7 @@ import { REPO, type Item, type Milestone, type WorkflowRun, checkProblems, check
 import { localDate, log } from '../lib/log.ts';
 import { exec, execInteractive, execToLog, isDryRun, open, read, tryRead } from '../lib/sh.ts';
 import { markSamples, onlyApps, readSampleScript, removeSamples, sampleApps, samplesFolder, unsavedMessage, unsavedSamples, untaggedApps } from '../lib/samples.ts';
-import { SITE, postOn, sitePr, waitForPreview } from '../lib/site.ts';
+import { SITE, closedMessage, postOn, sitePr, waitForPreview } from '../lib/site.ts';
 import { saveState } from '../lib/state.ts';
 import { fill } from '../lib/text.ts';
 import { distTagFor, isLatest, isPrerelease, nextVersion } from '../lib/version.ts';
@@ -184,12 +184,26 @@ const keepReviewEdits = async (ctx: Ctx): Promise<void> => {
   saveState(ctx.state);
 };
 
+/** The commit under the local release tag. */
+const tagCommit = (ctx: Ctx): string | undefined => tryRead('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${ctx.tag}^{commit}`], { cwd: ctx.generatorDir });
+
+/** The rest of the release publishes and generates from the generator-jhipster checkout, so when it resumes, that still has to be the commit you approved. */
+export const checkApproved = (ctx: Ctx): void => {
+  const { approved, done } = ctx.state;
+  if (!approved || ['samples', 'publish', 'push-branch'].every(id => done[id])) return;
+  if (tagCommit(ctx) !== approved) throw new Stopped(`${ctx.tag} isn't the commit you approved anymore (${approved.slice(0, 8)}). Put it back with: git -C ${ctx.generatorDir} tag -f ${ctx.tag} ${approved}`);
+  if (read('git', ['rev-parse', 'HEAD'], { cwd: ctx.generatorDir }) !== approved) {
+    throw new Stopped(`${ctx.generatorDir} isn't at the release you approved, ${ctx.tag}. Check out ${ctx.branch} there, at ${ctx.tag}, then run the same command again.`);
+  }
+};
+
 /** Everything that has to be true before anything is published. */
 export const releasePreflight = async (ctx: Ctx, force: boolean): Promise<void> => {
   const problems: string[] = [];
   if (!voteOver(ctx) && !force) {
     throw new Stopped(`The vote ends ${ctx.state.vote ? new Date(ctx.state.vote.deadline).toLocaleString() : '72 hours after the VOTE email'}. Run the same command after that to release.`);
   }
+  checkApproved(ctx);
   await keepReviewEdits(ctx);
   if (!ctx.state.done['samples']) {
     const samples = samplesFolder(ctx.githubFolder);
@@ -237,7 +251,7 @@ const mergeSitePr = async (ctx: Ctx, { pr, dir, remote, target }: { pr: number; 
     exec('git', ['push', '--quiet', remote, `HEAD:refs/heads/${branch}`], { cwd: dir });
   }
   exec('gh', ['pr', 'ready', String(pr), '--repo', SITE]);
-  await waitForPreview(pr, read('git', ['rev-parse', 'HEAD'], { cwd: dir }));
+  if (!(await waitForPreview(pr, read('git', ['rev-parse', 'HEAD'], { cwd: dir })))) return;
   try {
     exec('gh', ['pr', 'merge', String(pr), '--repo', SITE, '--squash']);
   } catch {
@@ -264,7 +278,7 @@ export const backgroundTasks: Record<string, Step> = {
       const pr = ctx.state.sitePr;
       if (!pr) throw new Error(`There's no jhipster.github.io PR for ${ctx.version}. It's opened at vote time.`);
       const { state } = sitePr(pr);
-      if (state === 'CLOSED') throw new Error(`https://github.com/${SITE}/pull/${pr} was closed without merging it. Reopen it, then run the same command again.`);
+      if (state === 'CLOSED') throw new Error(closedMessage(pr));
       // After a failure past the merge, or a merge in the browser, only the tag is left.
       if (state === 'OPEN') await mergeSitePr(ctx, { pr, dir, remote, target });
       exec('git', ['fetch', '--quiet', remote, 'main'], { cwd: main });
@@ -325,9 +339,6 @@ export const backgroundTasks: Record<string, Step> = {
     },
   },
 };
-
-/** The commit under the local release tag. */
-const tagCommit = (ctx: Ctx): string | undefined => tryRead('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${ctx.tag}^{commit}`], { cwd: ctx.generatorDir });
 
 const running = new Map<string, Promise<void>>();
 const settled = new Set<string>();
@@ -578,6 +589,9 @@ export const releaseSteps: Step[] = [
         });
         return;
       }
+      const runs = (): WorkflowRun[] =>
+        JSON.parse(read('gh', ['run', 'list', '--repo', REPO, '--workflow', 'publish.yml', '--event', 'workflow_dispatch', '--limit', '5', '--json', 'databaseId,url,createdAt'])) as WorkflowRun[];
+      const earlier = isDryRun() ? [] : runs().map(r => r.databaseId);
       const dispatched = Date.now();
       exec('gh', ['workflow', 'run', 'publish.yml', '--repo', REPO, '--ref', ctx.branch, '-f', `tag=${ctx.tag}`, '-f', `dist-tag=${distTag(ctx)}`]);
       if (isDryRun()) return;
@@ -585,10 +599,7 @@ export const releaseSteps: Step[] = [
       for (let i = 0; !run; i++) {
         if (i > 24) throw new Error(`The publish.yml run for ${ctx.tag} didn't start within 2 minutes. Check https://github.com/${REPO}/actions/workflows/publish.yml`);
         await sleep(5000);
-        const runs = JSON.parse(
-          read('gh', ['run', 'list', '--repo', REPO, '--workflow', 'publish.yml', '--event', 'workflow_dispatch', '--limit', '5', '--json', 'databaseId,url,createdAt']),
-        ) as WorkflowRun[];
-        run = dispatchedRun(runs, dispatched);
+        run = dispatchedRun(runs(), dispatched, earlier);
       }
       open(run.url);
       console.log(`  Approve the "npm" deployment in GitHub: ${run.url}`);

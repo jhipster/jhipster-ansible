@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { jhipsterRemote } from './gh.ts';
 import { formatDuration, log, releaseDir } from './log.ts';
@@ -36,7 +36,8 @@ export type Ctx = {
 const expandHome = (path: string): string => path.replace(/^~(?=$|\/)/, homedir());
 
 export const createContext = (version: string, options: Options): Ctx => {
-  const githubFolder = expandHome(options.githubFolder);
+  // Absolute, since git, the playbooks and the milestone job each run in another folder.
+  const githubFolder = resolve(expandHome(options.githubFolder));
   const generatorDir = join(githubFolder, 'generator-jhipster');
   const remote = jhipsterRemote(generatorDir, 'generator-jhipster');
   const tag = `v${version}`;

@@ -19,7 +19,7 @@ const { execInteractive, execToLog } = await import('./lib/sh.ts');
 const { onlyApps, removeSamples, sampleApps, unsavedSamples, untaggedApps, markSamples } = await import('./lib/samples.ts');
 const { postOn, previewResult, waitForPreview } = await import('./lib/site.ts');
 const { lockState, statePath, loadState, saveState, recordLinks, postedLinks, stateDir, writeAtomically } = await import('./lib/state.ts');
-const { probes, verify, verifyLive } = await import('./steps/verify.ts');
+const { failedArchiveDeploy, probes, verify, verifyLive } = await import('./steps/verify.ts');
 const { checkJava, compareJavaVersions, currentJava, findJdk, parseJavaVersion } = await import('./lib/java.ts');
 const { readReactJhipster, readRecommendedJava, setReactJhipster } = await import('./lib/constants.ts');
 const { nextOnlineVersion, onlineSteps, onlineVersionProblem, readPackageVersion, setBaseImage, setPackageVersion, setPomVersion, skipsOnline, usesImage } = await import('./steps/online.ts');
@@ -31,7 +31,7 @@ const { formatTime, postProgress, progressLinks, progressSections, releaseTimeZo
 const { voteSteps } = await import('./steps/vote.ts');
 const { milestoneSteps } = await import('./steps/milestone.ts');
 const { announceSteps } = await import('./steps/announce.ts');
-const { backgroundTasks, checkBom, optionArgs, pushBom, releasePrVersion, releaseSteps } = await import('./steps/release.ts');
+const { backgroundTasks, checkApproved, checkBom, optionArgs, pushBom, releasePrVersion, releaseSteps } = await import('./steps/release.ts');
 const { runSteps } = await import('./lib/context.ts');
 const { isIn, onTopOf } = await import('./lib/worktree.ts');
 
@@ -102,6 +102,8 @@ describe('text', () => {
   it('counts like X and Bluesky do', () => {
     assert.equal(xLength('see https://www.jhipster.tech/2026/12/04/jhipster-release-10.0.0-beta.0.html'), 4 + 23);
     assert.equal(xLength('🤓'), 2);
+    assert.equal(xLength('👩‍💻 5️⃣ — “ok” © é'), 2 + 1 + 2 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1);
+    assert.equal(xLength('日本'), 4);
     assert.equal(graphemes('🅰️ ok'), 4);
     assert.deepEqual(lengthProblems({ x: 'a'.repeat(281), bluesky: 'b'.repeat(300) }), ['The X post is 281 characters; X allows 280.']);
   });
@@ -231,6 +233,7 @@ describe('publishing', () => {
     assert.equal(dispatchedRun([previous], dispatched), undefined);
     assert.equal(dispatchedRun([current, previous], dispatched), current);
     assert.equal(dispatchedRun([{ ...current, createdAt: '2026-12-04T14:59:50Z' }], dispatched)?.databaseId, 2, 'allows for clock skew');
+    assert.equal(dispatchedRun([{ ...previous, createdAt: '2026-12-04T14:59:50Z' }], dispatched, [1]), undefined, 'one from just before the dispatch');
   });
   it('gives the background processes the same publish mode and dist-tag', () => {
     assert.deepEqual(optionArgs({ publish: 'actions' }), ['--publish', 'actions']);
@@ -259,7 +262,15 @@ describe('checking that the release is live', () => {
       { name: 'documentation archive', check: () => false },
       { name: 'samples', check: () => { throw new Error('rate limited'); } },
     ];
-    await assert.rejects(verify(ctx, checks, { minutes: 2, pause: async () => undefined }), /these still aren't done: documentation archive, samples\. .*run the same command/);
+    let time = 0;
+    await assert.rejects(verify(ctx, checks, { minutes: 2, pause: async () => (time += 90_000), now: () => time }), /these still aren't done: documentation archive, samples\. .*run the same command/);
+    assert.equal(time, 180_000, 'counts the time the checks take too');
+  });
+  it("reruns only this release's archive deployment", () => {
+    const run = (id: number, message: string, conclusion: string | null, name = 'pages build and deployment') => ({ id, name, status: conclusion ? 'completed' : 'in_progress', conclusion, head_commit: { message } });
+    assert.equal(failedArchiveDeploy([run(3, 'Release v1.0.1', 'failure'), run(2, 'Release v1.0.0', 'failure')], 'v1.0.0')?.id, 2);
+    assert.equal(failedArchiveDeploy([run(3, 'Release v1.0.0', null), run(2, 'Release v1.0.0', 'failure')], 'v1.0.0'), undefined);
+    assert.equal(failedArchiveDeploy([run(3, 'Release v1.0.0', 'failure', 'CI')], 'v1.0.0'), undefined);
   });
 });
 
@@ -375,6 +386,14 @@ describe('approving the tag', () => {
     git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'another try');
     git(dir, 'tag', '--force', 'v1.0.0');
     assert.equal(await prepare.done!(ctx), false, 'the approval is for one commit');
+    ctx.branch = 'main';
+    assert.throws(() => checkApproved(ctx), /isn't the commit you approved anymore/);
+    ctx.state.approved = git(dir, 'rev-parse', 'HEAD').toString().trim();
+    checkApproved(ctx);
+    git(dir, 'checkout', '--quiet', '-b', 'something-else', 'HEAD~1');
+    assert.throws(() => checkApproved(ctx), /isn't at the release you approved/);
+    Object.assign(ctx.state.done, { samples: 'x', publish: 'x', 'push-branch': 'x' });
+    checkApproved(ctx);
   });
 });
 
@@ -524,8 +543,23 @@ describe('sample apps', () => {
     assert.throws(() => removeSamples(samples, ['app'], '1.0.0'), /these aren't on GitHub: .*my-project/);
     // The clones of an earlier try of the same release can go.
     markSamples(samples, '1.0.0');
+    assert.deepEqual(unsavedSamples(samples, ['app'], '1.0.0'), ['my-project']);
+    rmSync(join(samples, 'my-project'), { recursive: true });
     removeSamples(samples, ['app'], '1.0.0');
     assert.equal(existsSync(samples), false);
+  });
+  it('counts stashes and commits that are on no branch as unsaved', () => {
+    const app = gitRepo('app');
+    const samples = join(app, '..');
+    rmSync(join(samples, 'remote.git'), { recursive: true });
+    git(app, 'checkout', '--quiet', '--detach');
+    git(app, 'commit', '--quiet', '--allow-empty', '--message', 'on no branch');
+    assert.deepEqual(unsavedSamples(samples, ['app'], '1.0.0'), ['app']);
+    git(app, 'checkout', '--quiet', 'main');
+    assert.deepEqual(unsavedSamples(samples, ['app'], '1.0.0'), []);
+    writeFileSync(join(app, 'file'), '');
+    git(app, 'stash', '--include-untracked');
+    assert.deepEqual(unsavedSamples(samples, ['app'], '1.0.0'), ['app']);
   });
 });
 
@@ -536,6 +570,8 @@ describe('site PR', () => {
     const answers = [pr(), pr('PENDING'), pr('SUCCESS')];
     await waitForPreview(1, 'abc', () => answers.shift()!, async () => undefined);
     assert.equal(answers.length, 0);
+    assert.equal(await waitForPreview(1, 'abc', () => ({ ...pr('PENDING'), state: 'MERGED' }), async () => undefined), false);
+    await assert.rejects(waitForPreview(1, 'abc', () => ({ ...pr('PENDING'), state: 'CLOSED' }), async () => undefined), /was closed without merging/);
     await assert.rejects(waitForPreview(1, 'abc', () => pr('FAILURE'), async () => undefined), /preview of .*pull\/1 failed/);
   });
   it("finds the release's post whatever its date", () => {
@@ -557,6 +593,7 @@ describe('state', () => {
     let waited = 0;
     await lockState('1.2.9', async () => (waited++, writeFileSync(lock, '999999999')));
     assert.equal(waited, 1);
+    assert.deepEqual(readdirSync(stateDir()).filter(name => name.startsWith('1.2.9') && name !== '1.2.9.json.lock'), [], 'leaves no temporary files');
     assert.equal(readFileSync(lock, 'utf8'), String(process.pid));
   });
   it('resumes and refuses a different branch', () => {

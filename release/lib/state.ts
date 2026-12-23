@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, linkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -24,6 +24,8 @@ export type State = {
   siteHead?: string;
   /** The npm dist-tag shown at the summary. */
   distTag?: string;
+  /** The documentation archive deployment the final checks reran, which they do once. */
+  archiveRerun?: number;
   /** The tagged commit you approved for pushing and publishing. */
   approved?: string;
   /** The "Prepare for next release" commit pushed after the release, or its PR when the branch only takes PRs. */
@@ -78,6 +80,17 @@ const isRunning = (pid: number): boolean => {
   }
 };
 
+/** Creates `path` as another name for a file, unless it exists. */
+const link = (file: string, path: string): boolean => {
+  try {
+    linkSync(file, path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    return false;
+  }
+};
+
 /**
  * Lets one process at a time work on a release. Each one keeps the state in memory and saves all of it, so the
  * milestone job would overwrite what a release run saved in the meantime. Take the lock before loading the state.
@@ -86,18 +99,39 @@ export const lockState = async (version: string, pause: () => Promise<unknown> =
   if (isDryRun()) return;
   const path = `${statePath(version)}.lock`;
   mkdirSync(dirname(path), { recursive: true });
-  for (let told = false; ; ) {
+  const mine = `${path}.${process.pid}`;
+  const owner = (file: string): number | undefined => {
     try {
-      writeFileSync(path, String(process.pid), { flag: 'wx' });
-      process.on('exit', () => rmSync(path, { force: true }));
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      return Number(readFileSync(file, 'utf8'));
+    } catch {
+      return undefined;
     }
-    const pid = existsSync(path) ? Number(readFileSync(path, 'utf8')) : 0;
+  };
+  for (let told = false; ; ) {
+    // Linking a finished file takes the lock with its process id already in it, so nobody reads an empty one.
+    writeFileSync(mine, String(process.pid));
+    if (link(mine, path)) {
+      rmSync(mine);
+      process.on('exit', () => owner(path) === process.pid && rmSync(path, { force: true }));
+      return;
+    }
+    rmSync(mine);
+    const pid = owner(path);
+    if (pid === undefined) continue;
     if (!isRunning(pid)) {
-      // Left behind by a run that was killed.
-      rmSync(path, { force: true });
+      // Left behind by a run that was killed. One run at a time replaces it, after checking that no other already did.
+      const replacing = `${path}.replacing`;
+      writeFileSync(mine, String(process.pid));
+      const first = link(mine, replacing);
+      rmSync(mine);
+      if (first) {
+        if (owner(path) === pid) rmSync(path);
+        rmSync(replacing);
+      } else {
+        const other = owner(replacing);
+        if (other !== undefined && !isRunning(other)) throw new Error(`A run was stopped while it replaced ${path}. Delete ${replacing}, then run the same command again.`);
+        await sleep(20);
+      }
       continue;
     }
     if (!told) console.log(`Another run for ${version} is still working (process ${pid}), such as the background milestone job. Waiting for it to finish.`);
@@ -111,12 +145,19 @@ export const writeAtomically = (path: string, text: string): void => {
   const temp = `${path}.${process.pid}.tmp`;
   const fd = openSync(temp, 'w');
   try {
-    writeSync(fd, text);
+    writeFileSync(fd, text);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
   renameSync(temp, path);
+  // The rename itself can be lost too, until its folder is synced.
+  const folder = openSync(dirname(path), 'r');
+  try {
+    fsyncSync(folder);
+  } finally {
+    closeSync(folder);
+  }
 };
 
 /** Links already posted for earlier releases, so a copied link from the last release is caught. */
