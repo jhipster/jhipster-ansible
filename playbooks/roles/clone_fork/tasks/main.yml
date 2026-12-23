@@ -24,17 +24,33 @@
   changed_when: clone_fork_add_upstream.rc == 0
   failed_when: clone_fork_add_upstream.rc != 0 and 'already exists' not in clone_fork_add_upstream.stderr
 
-- name: Config for having pull requests locally
+- name: Read what gets fetched from upstream # noqa: command-instead-of-module
+  ansible.builtin.command: git config --get-all remote.upstream.fetch
+  args:
+    chdir: "{{ github_folder }}/{{ clone_fork_repository }}"
+  register: clone_fork_fetch
+  changed_when: false
+
+# In another section, like a branch's, Git ignores the line.
+- name: Remove a misplaced line for fetching pull requests
   ansible.builtin.lineinfile:
     path: "{{ github_folder }}/{{ clone_fork_repository }}/.git/config"
-    regexp: "^        fetch = \\+refs/pull/\\*/head:refs/remotes/upstream/pr/\\*"
-    insertafter: "^        fetch = +refs/heads/*:refs/remotes/upstream/*"
-    line: "        fetch = +refs/pull/*/head:refs/remotes/upstream/pr/*"
+    regexp: '^\s*fetch = \+refs/pull/\*/head:refs/remotes/upstream/pr/\*$'
+    state: absent
+  when: "'+refs/pull/*/head:refs/remotes/upstream/pr/*' not in clone_fork_fetch.stdout_lines"
+
+- name: Config for having pull requests locally # noqa: command-instead-of-module
+  ansible.builtin.command: git config --add remote.upstream.fetch +refs/pull/*/head:refs/remotes/upstream/pr/*
+  args:
+    chdir: "{{ github_folder }}/{{ clone_fork_repository }}"
+  changed_when: true
+  when: "'+refs/pull/*/head:refs/remotes/upstream/pr/*' not in clone_fork_fetch.stdout_lines"
 
 # A rebase can fail on local changes. That shouldn't stop the other repositories from being cloned, so it's reported instead.
 - name: Fetch upstream and rebase {{ clone_fork_branch }} # noqa: command-instead-of-module
   ansible.builtin.shell: >-
-    git fetch origin && git fetch upstream &&
+    git fetch upstream &&
+    { git fetch origin || git rev-parse -q --verify refs/heads/{{ clone_fork_branch | quote }}; } &&
     git -c checkout.defaultRemote=origin switch {{ clone_fork_branch | quote }} &&
     git rebase upstream/{{ clone_fork_branch | quote }}
   args:

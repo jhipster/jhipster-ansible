@@ -38,4 +38,5 @@
   ansible.builtin.command: git push upstream {{ generator_jhipster_release_branch.stdout | quote }}
   args:
     chdir: "{{ github_folder }}/{{ github_repository }}"
+    expand_argument_vars: false # a branch name can have a $
   changed_when: true
