@@ -183,11 +183,9 @@ const main = async (): Promise<void> => {
 };
 
 main().catch(async error => {
+  const stopped = error instanceof Stopped;
+  if (stopped) console.log(`\n${error.message}`);
+  else console.error(`\n${(error as Error).message}`);
   await finishBackground();
-  if (error instanceof Stopped) {
-    console.log(`\n${error.message}`);
-    process.exit(0);
-  }
-  console.error(`\n${(error as Error).message}`);
-  process.exit(1);
+  process.exit(stopped ? 0 : 1);
 });
