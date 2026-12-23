@@ -280,7 +280,7 @@ export const backgroundTasks: Record<string, Step> = {
     title: 'Build and push the documentation archive',
     done: ctx => {
       const dir = join(ctx.githubFolder, 'documentation-archive');
-      // Without a clone it can't be done; the playbook clones it.
+      // Preflight asks for the clone, but status and a dry run can get here without one.
       if (!existsSync(dir)) return false;
       tryRead('git', ['fetch', '--quiet', jhipsterRemote(dir, 'documentation-archive'), 'gh-pages'], { cwd: dir });
       return (tryRead('git', ['log', '-20', '--format=%s', `${jhipsterRemote(dir, 'documentation-archive')}/gh-pages`], { cwd: dir }) ?? '').split('\n').includes(`Release ${ctx.tag}`);
@@ -604,7 +604,7 @@ export const releaseSteps: Step[] = [
     run: ctx => {
       const { pr } = pushOrOpenPr(ctx, {
         dir: ctx.generatorDir,
-        commit: isDryRun() ? ctx.tag : onTopOf(ctx.generatorDir, `${ctx.remote}/${ctx.branch}`, ctx.tag),
+        commit: isDryRun() ? `${ctx.tag}^{commit}` : onTopOf(ctx.generatorDir, `${ctx.remote}/${ctx.branch}`, ctx.tag),
         base: ctx.branch,
         name: 'release',
         title: `Release ${ctx.tag}`,
