@@ -6,10 +6,11 @@ export type WorkflowRun = { databaseId: number; url: string; createdAt: string }
 
 /**
  * The workflow run started by a dispatch at `dispatched` (ms). A new run takes a few seconds to show up, and until then
- * the newest run is an earlier one, so only runs created after the dispatch count. The 30 seconds allow for clock skew.
+ * the newest run is an earlier one, so only runs created after the dispatch count. The 30 seconds allow for clock skew,
+ * and `earlier` has the ids of the runs from before the dispatch, since one of those can be that recent.
  */
-export const dispatchedRun = (runs: WorkflowRun[], dispatched: number): WorkflowRun | undefined =>
-  runs.find(r => Date.parse(r.createdAt) >= dispatched - 30_000);
+export const dispatchedRun = (runs: WorkflowRun[], dispatched: number, earlier: number[] = []): WorkflowRun | undefined =>
+  runs.find(r => !earlier.includes(r.databaseId) && Date.parse(r.createdAt) >= dispatched - 30_000);
 
 /** GET a GitHub API path and parse the JSON. Always runs, even in dry-run mode. */
 export const ghGet = <T>(path: string, params: Record<string, string | number> = {}): T => {

@@ -86,12 +86,13 @@ export const scheduleMilestone = (version: string, branch: string, githubFolder:
   const run = milestoneCommand(process.execPath, join(import.meta.dirname, '..', 'release.ts'), version, branch, githubFolder, logFile);
   const path = process.env.PATH ?? '/usr/bin:/bin';
   const os = detectOs();
+  // A rerun can find the job from the last try.
+  if (os === 'mac' || hasSystemdUser()) unschedule(version);
   if (os === 'mac') {
     const label = jobLabel(version);
     const file = plistPath(version);
     const uid = userInfo().uid;
     const command = [run, `rm -f ${quote(file)}`, `launchctl bootout gui/${uid}/${label}`].join('; ');
-    if (existsSync(file)) exec('launchctl', ['bootout', `gui/${uid}/${label}`]);
     if (isDryRun()) console.log(`  [dry-run] write ${file}`);
     else {
       mkdirSync(dirname(file), { recursive: true });
@@ -118,5 +119,5 @@ export const unschedule = (version: string): void => {
     return;
   }
   if (isScheduled(version)) exec('launchctl', ['bootout', `gui/${userInfo().uid}/${jobLabel(version)}`]);
-  if (existsSync(plistPath(version))) unlinkSync(plistPath(version));
+  if (existsSync(plistPath(version)) && !isDryRun()) unlinkSync(plistPath(version));
 };
