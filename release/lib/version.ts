@@ -36,6 +36,10 @@ export const distTagFor = (version: string, currentLatest: string | undefined): 
   return undefined;
 };
 
+/** Whether a version should get GitHub's Latest label: a final release that isn't lower than the others. */
+export const isLatest = (version: string, others: string[]): boolean =>
+  !isPrerelease(version) && others.every(other => !/^v?\d+\.\d+\.\d+$/.test(other) || compareVersions(version, other) >= 0);
+
 /** The version the next milestone is named after. */
 export const nextVersion = (version: string): string => {
   const v = parseVersion(version);

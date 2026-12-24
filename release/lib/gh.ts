@@ -25,7 +25,7 @@ export const ghTryGet = <T>(path: string): T | undefined => {
 };
 
 /** Every page of an API path that returns a list. */
-const ghGetAll = <T>(path: string, params: Record<string, string | number> = {}, get: typeof ghGet = ghGet): T[] => {
+export const ghGetAll = <T>(path: string, params: Record<string, string | number> = {}, get: typeof ghGet = ghGet): T[] => {
   const all: T[] = [];
   for (let page = 1; ; page++) {
     const items = get<T[]>(path, { ...params, per_page: 100, page });
@@ -129,6 +129,12 @@ export type Release = { id: number; tag_name: string; draft: boolean; prerelease
 
 export const findRelease = (tag: string): Release | undefined =>
   ghGet<Release[]>(`repos/${REPO}/releases`, { per_page: 30 }).find(r => r.tag_name === tag || r.name === tag);
+
+/** The draft to publish as `tag`: one made for that tag, or Release Drafter's, whose tag is a guess at the next version. Someone's draft of another version stays. */
+export const draftFor = <T extends { tag_name: string; draft: boolean; author: { login: string } }>(releases: T[], tag: string): T | undefined => {
+  const drafts = releases.filter(r => r.draft);
+  return drafts.find(r => r.tag_name === tag) ?? drafts.find(r => r.author.login === 'github-actions[bot]');
+};
 
 export type CheckRun = { name: string; status: string; conclusion: string | null };
 

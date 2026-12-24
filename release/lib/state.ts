@@ -30,10 +30,29 @@ export type State = {
   docker?: boolean;
   /** The tagged commit you approved for pushing and publishing. */
   approved?: string;
-  prepareReleasePr?: number;
+  /** The "Prepare for next release" commit pushed after the release, or its PR when the branch only takes PRs. */
+  nextReleaseCommit?: string;
+  /** You chose to push "Prepare for next release" yourself. */
+  nextReleaseSkipped?: boolean;
   nextReleasePr?: number;
+  /** The PR with the release commits, when the branch refused the push. */
+  releasePr?: number;
   links?: { linkedin?: string; x?: string; bluesky?: string };
   invoiceAmount?: string;
+  /** The react-jhipster version released with this release, and the GitHub reference the generator used before, to restore. */
+  reactJhipsterVersion?: string;
+  /** react-jhipster's release PR, which publishes that version. */
+  reactJhipsterPr?: number;
+  reactJhipsterRef?: string;
+  /** JHipster Online's version for this release, once it's published, and its upgrade PR if main refused the push. */
+  onlineVersion?: string;
+  /** You chose to leave JHipster Online alone. */
+  onlineSkipped?: boolean;
+  onlinePr?: number;
+  /** The final checks that passed, by probe id, with when they passed. */
+  live?: Record<string, string>;
+  /** The release issue comment that shows the progress, which every run edits. */
+  progressComment?: number;
 };
 
 export const stateDir = (): string => process.env.JHIPSTER_RELEASE_STATE_DIR ?? join(homedir(), '.jhipster-release');

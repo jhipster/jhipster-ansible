@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { BUILD_MATRIX_CONSTANTS, GENERATOR_CONSTANTS, REACT_PACKAGE } from './constants.ts';
 import type { Check } from './credentials.ts';
 import type { Os } from './platform.ts';
 import { read, tryRead } from './sh.ts';
@@ -53,8 +54,26 @@ export const checkExecutable = (generatorDir: string, mode = (file: string): num
  * these would be released without review, which is how 7.9.1 shipped an unmerged change.
  */
 /**
- * The local commits on a branch that aren't on the remote. Once the release tag exists, the release commit under it is
- * expected to be unpushed, and the prepare step already showed anything else under it, so only commits after it count.
+ * The "Prepare for X release" commit the release tool makes on release day, which only switches to the released
+ * jhipster-bom and react-jhipster. It goes out with the release commit, so it's the one local commit allowed.
+ */
+export const isPrepareCommit = (dir: string, commit: string, version: string): boolean => {
+  const [sha, ...subject] = commit.split(' ');
+  if (subject.join(' ') !== `Prepare for ${version} release`) return false;
+  const files = read('git', ['show', '--name-only', '--format=', sha], { cwd: dir }).split('\n').filter(Boolean);
+  const snapshots = /^\.blueprint\/github-build-matrix\/.*__snapshots__\//;
+  // Outside the snapshots, only the versions it switches can change, or an amended commit would go out without review.
+  const edited = files.filter(file => !snapshots.test(file));
+  if (!edited.every(file => [GENERATOR_CONSTANTS, REACT_PACKAGE, BUILD_MATRIX_CONSTANTS].includes(file))) return false;
+  if (edited.length === 0) return true;
+  const changed = read('git', ['show', '--format=', '--unified=0', sha, '--', ...edited], { cwd: dir }).split('\n').filter(line => /^[-+](?![-+]{2} )/.test(line));
+  return changed.every(line => /^.\s*(export )?const (JHIPSTER_DEPENDENCIES_VERSION|FORCE_BUILD_JHIPSTER_BOM|JHIPSTER_BOM_BRANCH) = [^;]*;$|^.\s*"react-jhipster": "[^"]*",?$/.test(line));
+};
+
+/**
+ * The local commits on a branch that aren't on the remote, besides the tool's own "Prepare for X release" commit. Once
+ * the release tag exists, the release commit under it is expected to be unpushed, and the prepare step already showed
+ * anything else under it, so only commits after it count.
  */
 export const unpushedCommits = (dir: string, remote: string, branch: string, tag: string): string[] => {
   const local = `refs/heads/${branch}`;
@@ -62,7 +81,8 @@ export const unpushedCommits = (dir: string, remote: string, branch: string, tag
   const tagged = tryRead('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`], { cwd: dir }) !== undefined;
   return read('git', ['log', '--format=%h %s', `${remote}/${branch}..${local}`, ...(tagged ? [`^${tag}`] : [])], { cwd: dir })
     .split('\n')
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter(commit => !isPrepareCommit(dir, commit, tag.replace(/^v/, '')));
 };
 
 export const checkUnpushed = (branch: string, remote: string, commits: string[]): Check =>

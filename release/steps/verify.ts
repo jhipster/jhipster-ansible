@@ -6,9 +6,11 @@ import { log } from '../lib/log.ts';
 import { untaggedApps } from '../lib/samples.ts';
 import { exec, tryRead } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
-import { distTag, siteUrl } from './release.ts';
+import { liveOnlineVersion, onlineVersionOf, skipsOnline } from './online.ts';
+import { distTag, releaseSteps, siteUrl } from './release.ts';
 
-export type Probe = { name: string; check: () => Promise<boolean> | boolean };
+/** A check that something is live. id names it in the progress comment, whose item stays pending until it passes. */
+export type Probe = { name: string; id?: string; check: () => Promise<boolean> | boolean };
 
 const ok = async (url: string): Promise<boolean> => {
   try {
@@ -40,26 +42,35 @@ const rerunArchiveDeploy = (ctx: Ctx): void => {
 export const probes = (ctx: Ctx): Probe[] => [
   {
     name: `npm dist-tag for ${ctx.version}`,
+    id: 'npm',
     check: () => tryRead('npm', ['view', 'generator-jhipster', `dist-tags.${distTag(ctx)}`]) === ctx.version,
   },
-  { name: 'GitHub release', check: () => ok(`https://github.com/${REPO}/releases/tag/${ctx.tag}`) },
-  { name: 'jhipster.tech release notes', check: () => ok(siteUrl(ctx)) },
+  { name: 'GitHub release', id: 'github-release', check: () => ok(`https://github.com/${REPO}/releases/tag/${ctx.tag}`) },
+  { name: 'jhipster.tech release notes', id: 'site', check: () => ok(siteUrl(ctx)) },
   {
     name: 'documentation archive',
+    id: 'archive',
     check: async () => {
       if (await ok(`https://www.jhipster.tech/documentation-archive/${ctx.tag}/`)) return true;
       rerunArchiveDeploy(ctx);
       return false;
     },
   },
-  { name: 'sample apps tagged', check: () => untaggedApps(ctx.githubFolder, ctx.tag).length === 0 },
-  {
-    name: '"Prepare for next release" merged',
+  { name: 'sample apps tagged', id: 'samples', check: () => untaggedApps(ctx.githubFolder, ctx.tag).length === 0 },
+  ...(ctx.state.nextReleaseSkipped ? [] : [{
+    name: `"Prepare for next release" on ${ctx.branch}`,
+    id: 'next-release',
     check: () => {
-      const prs = ghGet<{ items: unknown[] }>('search/issues', { q: `repo:${REPO} is:pr is:merged head:release-${ctx.version}-next` }).items;
-      return prs.length > 0;
+      const { nextReleasePr: pr, nextReleaseCommit } = ctx.state;
+      if (pr) return tryRead('gh', ['pr', 'view', String(pr), '--repo', REPO, '--json', 'state', '--jq', '.state']) === 'MERGED';
+      return nextReleaseCommit !== undefined || releaseSteps.find(step => step.id === 'next-release')!.done!(ctx);
     },
-  },
+  }]),
+  // JHipster Online's deploy runs when its release is published, and takes a few minutes.
+  ...(skipsOnline(ctx) ? [] : [{ name: 'start.jhipster.tech', id: 'online', check: async () => {
+    const expected = onlineVersionOf(ctx);
+    return expected !== undefined && (await liveOnlineVersion()) === expected;
+  } }]),
 ];
 
 /**
@@ -69,7 +80,7 @@ export const probes = (ctx: Ctx): Probe[] => [
 export const verify = async (
   ctx: Pick<Ctx, 'version' | 'prerelease'>,
   checks: Probe[],
-  { minutes = 120, pause = () => sleep(60_000), now = Date.now }: { minutes?: number; pause?: () => Promise<unknown>; now?: () => number } = {},
+  { minutes = 120, pause = () => sleep(60_000), now = Date.now, passed = () => undefined }: { minutes?: number; pause?: () => Promise<unknown>; now?: () => number; passed?: (probe: Probe) => void } = {},
 ): Promise<void> => {
   const pending = new Map(checks.map(p => [p.name, p]));
   log(ctx.version, 'step', `Checks started: ${[...pending.keys()].join(', ')}.`);
@@ -80,6 +91,7 @@ export const verify = async (
       try {
         if (await probe.check()) {
           pending.delete(name);
+          passed(probe);
           log(ctx.version, 'done', `${name} (after ${Math.round((now() - start) / 60_000)} minutes)`);
           console.log(`  ✔ ${name}`);
         }
@@ -95,9 +107,16 @@ export const verify = async (
     throw new Error(`After ${minutes} minutes, these still aren't done: ${[...pending.keys()].join(', ')}. Look into them, then run the same command to check again.`);
   }
   log(ctx.version, 'done', `Every check passed. ${ctx.version} is released.`);
-  if (!ctx.prerelease) {
-    const next = `Open the JHipster Online "Upgrade to JHipster ${ctx.version}" PR (empty description), then release JHipster Online after it merges.`;
-    log(ctx.version, 'manual', next);
-    console.log(`\nOne thing left: ${next}`);
-  }
 };
+
+/** Runs the final checks, and checks off their items in the progress comment. */
+export const verifyLive = (ctx: Ctx, checks = probes(ctx), options: { minutes?: number; pause?: () => Promise<unknown> } = {}): Promise<void> =>
+  verify(ctx, checks, {
+    ...options,
+    passed: probe => {
+      if (!probe.id) return;
+      ctx.state.live = { ...ctx.state.live, [probe.id]: new Date().toISOString() };
+      saveState(ctx.state);
+      ctx.report?.();
+    },
+  });
