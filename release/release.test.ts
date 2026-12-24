@@ -22,7 +22,7 @@ const { lockState, statePath, loadState, saveState, recordLinks, postedLinks, st
 const { failedArchiveDeploy, probes, verify, verifyLive } = await import('./steps/verify.ts');
 const { checkJava, compareJavaVersions, currentJava, findJdk, parseJavaVersion } = await import('./lib/java.ts');
 const { readReactJhipster, readRecommendedJava, setReactJhipster } = await import('./lib/constants.ts');
-const { nextOnlineVersion, onlineSteps, onlineVersionProblem, readPackageVersion, setBaseImage, setPackageVersion, setPomVersion, skipsOnline, usesImage } = await import('./steps/online.ts');
+const { nextOnlineVersion, onlineSteps, onlineVersionProblem, readPackageVersion, setBaseImage, setPackageVersion, remoteTagCommit, setPomVersion, skipsOnline, usesImage, waitForImage } = await import('./steps/online.ts');
 const { lengthProblems } = await import('./steps/announce.ts');
 const { clipboardCommand, detectOs, findOnPath, openCommand, unsupported } = await import('./lib/platform.ts');
 const { checkClones, checkExecutable, checkFolder, checkTools, checkUnpushed, checkUpstream, unpushedCommits } = await import('./lib/workspace.ts');
@@ -493,6 +493,28 @@ describe('release commits', () => {
     execFileSync('git', ['commit', '--quiet', '--allow-empty', '--message', 'review fix'], { cwd: other, env: { ...gitEnv, GIT_AUTHOR_EMAIL: 'reviewer@example.com' } });
     git(other, 'push', '--quiet');
     assert.throws(push, /release-next has commits by someone else: \w+ review fix/);
+  });
+  it('stops waiting for the image when the time is up, even with slow checks', async () => {
+    let time = 0;
+    let checks = 0;
+    const slow = async (): Promise<boolean> => ((time += 30_000), checks++, false);
+    const options = { minutes: 90, pause: async (ms: number) => void (time += ms), now: () => time };
+    assert.equal(await waitForImage(slow, options), false);
+    assert.equal(checks, 61);
+    assert.ok(time <= 90 * 60_000 + 30_000, `${time / 60_000} minutes`);
+    assert.equal(await waitForImage(async () => true, options), true);
+  });
+  it('finds the commit of a tag on the remote, annotated or not', () => {
+    const dir = gitRepo('generator-jhipster');
+    const repo = { dir, remote: 'upstream' };
+    const head = git(dir, 'rev-parse', 'HEAD').toString().trim();
+    assert.equal(remoteTagCommit(repo, 'v2.46.0'), undefined);
+    git(dir, 'tag', 'v2.46.0');
+    git(dir, 'tag', '--annotate', '--message', 'x', 'v2.47.0');
+    git(dir, 'push', '--quiet', 'upstream', 'v2.46.0', 'v2.47.0');
+    git(dir, 'commit', '--quiet', '--allow-empty', '--message', 'later');
+    assert.equal(remoteTagCommit(repo, 'v2.46.0'), head);
+    assert.equal(remoteTagCommit(repo, 'v2.47.0'), head);
   });
   it('publishes the draft for its tag or from Release Drafter, not another one', () => {
     const release = (tag_name: string, login: string, draft = true) => ({ tag_name, draft, author: { login } });

@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { Ctx, Step } from '../lib/context.ts';
 import { Stopped, ask, gate } from '../lib/gate.ts';
 import { draftFor, ghGet, ghWrite, jhipsterRemote } from '../lib/gh.ts';
-import { exec, isDryRun, read, tryRead } from '../lib/sh.ts';
+import { exec, isDryRun, read } from '../lib/sh.ts';
 import { saveState } from '../lib/state.ts';
 import { compareVersions } from '../lib/version.ts';
 import { type Repo, editFile, pushCommit } from '../lib/worktree.ts';
@@ -91,6 +91,23 @@ export const liveOnlineVersion = async (): Promise<string | undefined> => {
   }
 };
 
+/** Checks every minute until the image is there. False once the time is up, however long each check took. */
+export const waitForImage = async (published: () => Promise<boolean>, { minutes = 90, pause = sleep, now = Date.now }: { minutes?: number; pause?: (ms: number) => Promise<unknown>; now?: () => number } = {}): Promise<boolean> => {
+  const deadline = now() + minutes * 60_000;
+  for (;;) {
+    if (await published()) return true;
+    const left = deadline - now();
+    if (left <= 0) return false;
+    await pause(Math.min(60_000, left));
+  }
+};
+
+/** The commit a tag is on in the remote, which for an annotated tag is on its ^{} line. */
+export const remoteTagCommit = (repo: Pick<Repo, 'dir' | 'remote'>, tag: string): string | undefined => {
+  const lines = read('git', ['ls-remote', '--tags', repo.remote, `refs/tags/${tag}`, `refs/tags/${tag}^{}`], { cwd: repo.dir }).split('\n').filter(Boolean);
+  return (lines.find(line => line.endsWith('^{}')) ?? lines[0])?.split('\t')[0];
+};
+
 /** The version has to go up: main's was released already, and its release is what deploys. */
 export const onlineVersionProblem = (answer: string, current: string): string | undefined => {
   if (!/^\d+\.\d+\.\d+$/.test(answer)) return 'Enter a version like 2.46.0.';
@@ -115,10 +132,7 @@ export const onlineSteps: Step[] = [
         return;
       }
       console.log(`  Checking Docker Hub every minute for jhipster/jhipster:v${ctx.version}, for up to 90 minutes.`);
-      for (let i = 0; i < 90; i++) {
-        if (await imageOnDockerHub(ctx.version)) return;
-        await sleep(60_000);
-      }
+      if (await waitForImage(() => imageOnDockerHub(ctx.version))) return;
       throw new Error(`jhipster/jhipster:v${ctx.version} isn't on Docker Hub after 90 minutes. Check generator-jhipster's Docker workflow for ${ctx.tag}, then run the same command to check again.`);
     },
   },
@@ -185,6 +199,10 @@ export const onlineSteps: Step[] = [
       }
       const version = isDryRun() ? 'x.y.z' : readPackageVersion(fileAt(repo, main, 'package.json'));
       const tag = `v${version}`;
+      const tagged = remoteTagCommit(repo, tag);
+      if (tagged && tagged !== main) {
+        throw new Stopped(`${tag} is already on jhipster-online at ${tagged.slice(0, 7)}, but main is at ${main.slice(0, 7)}. Publish ${tag}'s release on GitHub yourself, or delete the tag to release main, then run the same command.`);
+      }
       const draft = isDryRun() ? undefined : draftFor(ghGet<Release[]>(`repos/${ONLINE}/releases`, { per_page: 10 }), tag);
       const body = [
         `### JHipster ${ctx.version}`,
@@ -193,7 +211,7 @@ export const onlineSteps: Step[] = [
         ...(draft?.body ? ['', draft.body] : []),
       ].join('\n');
       if (!(await gate(`Tag ${tag} on jhipster-online's main and publish its GitHub release, which deploys ${ONLINE_URL}:\n\n${body}`, [], { skip: true }))) return skipOnline(ctx);
-      if (tryRead('git', ['ls-remote', '--exit-code', '--tags', repo.remote, `refs/tags/${tag}`], { cwd: repo.dir }) === undefined) {
+      if (!tagged) {
         // --force replaces a tag whose push failed.
         exec('git', ['tag', '--force', tag, main], { cwd: repo.dir });
         exec('git', ['push', '--quiet', repo.remote, tag], { cwd: repo.dir });
